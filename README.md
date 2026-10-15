@@ -1,71 +1,284 @@
 # agent-link
 
-Goal: let Claude Code, Codex, Grok and Pi sessions message each other directly, the way
-[pi-claude-link](https://github.com/alonw0/pi-claude-link) does for Pi and Claude, while each agent
-stays a visible TUI (usually a Superset pane).
+Local messaging between **visible Claude Code, Pi, Codex and Grok TUIs**. A Node/TypeScript daemon
+owns a durable SQLite mailbox and translates native peer, Codex app-server and Grok ACP protocols.
+It does **not** wrap the TUIs or inject keystrokes. Sessions keep their own approval/trust UI.
 
-**Status: build in progress — routing-core preview, not a working four-harness bridge yet.**
-`BRIEF.md` tracks the build lane. The TypeScript/Node core now has a transactional SQLite mailbox,
-identity/generation checks, correlated replies, crash-safe submission intent, private local IPC,
-a CLI and an official-SDK MCP process. Native discovery/delivery and live acceptance remain pending.
+**Status: local MVP implemented; the real 12-route four-harness matrix and all six acceptance examples pass.**
 
-## Try the current slice
+See [acceptance evidence and limits](docs/findings-2026-10-15-acceptance.md). This is a single-user
+local bridge, not a sandbox or a secure boundary between agents.
+The build has local protocol/recovery tests and live slices, not a completed acceptance matrix.
+[`BRIEF.md`](BRIEF.md) tracks integration and remaining checks; see [Validation](#validation).
 
-Requires Node >=22.13 and npm. From this directory:
+## Prerequisites
+
+- Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
+- The native discovery used here was observed on macOS (`ps`, `lsof`, Unix sockets); the optional
+  persistent service template is macOS launchd-specific.
+- Codex **0.162.x** (live evidence: **0.162.1**) and Grok **1.0.52**. Native joining is version-gated;
+  do not assume newer releases work without validation.
+- Claude Code with its native cross-session messaging enabled and accepting inbound messages;
+  Pi with **[pi-claude-link](https://github.com/alonw0/pi-claude-link) already installed/enabled**.
+  Their native messaging tools/extension, registry entries and inbox sockets must work first.
+  agent-link does not install these prerequisites or replace their permissions.
+
+This is a **local single-user MVP**, not an authenticated multi-user network. Claude/Pi sender
+identity is claimed by the native peer frame and checked against live registry/process bindings;
+that is not cryptographic authentication.
+
+## Build and choose state
+
+From the checkout:
 
 ```sh
 npm ci
-npm run demo
+npm run build
+export AGENT_LINK_STATE="$PWD/.build/runtime/manual"
 ```
 
-The demo is **offline**, with a demonstration adapter, not real Codex/Grok/Claude/Pi integration.
-It stores a request, submits it, correlates one answer, and prints both delivery records.
+Use the **same absolute state path** in every terminal, daemon and generated configuration.
+The default without this variable is `~/.local/state/agent-link`. Running the daemon creates runtime
+state and, with peer discovery enabled, native peer registry/socket stubs; generating templates
+alone does not start it. All runtime/configuration installation steps below are owner actions.
 
-The daemon/CLI can also inspect and persist pause state (no native adapters enabled yet):
+## Generate and explicitly install templates
 
 ```sh
-npm run build
-AGENT_LINK_STATE="$PWD/.build/runtime/manual" node dist/daemon.js
-# In another terminal, with the same AGENT_LINK_STATE:
-AGENT_LINK_STATE="$PWD/.build/runtime/manual" node dist/cli.js status
+node dist/cli.js templates .build/install
 ```
 
-Use `list`, `trace [message_id]`, `pause`, or `resume` in place of `status`.
-Without `AGENT_LINK_STATE`, state is under `~/.local/state/agent-link`.
-An existing socket is never unlinked automatically: after an unclean exit, inspect its owner and
-verify no daemon is running before removing **your own** stale `tools.sock`. Never remove the mailbox.
-SQLite's experimental-feature warning on Node 22 is expected.
+This generates checkout-, Node-binary- and state-specific files, **not installed configuration**.
+It never overwrites an existing output file (use a fresh output directory to regenerate). Regenerate
+if the checkout or Node path changes. Review [`docs/launcher.md`](docs/launcher.md) and each file
+before installing; merge existing TOML sections rather than duplicating them.
 
-Checks are recorded through `~/.claude/build-lane/bin/build-check`; current local tests are not
-substitutes for the brief's live `ex1` / lifecycle acceptance.
-
-The mechanisms each route needs have been shown to work on the tested versions; a full router
-running every route is acceptance work for the build.
-
-| Piece | Status |
+| Generated file | Owner's explicit action |
 |---|---|
-| Outside process ↔ Claude via Claude's native peer protocol | ✅ proven (pi-claude-link) |
-| Outside process → visible Codex TUI, reply returned | ✅ proven (app-server daemon) |
-| Outside process → visible Grok TUI, reply returned | ✅ proven (leader + ACP) |
-| Codex starting a message (config MCP `send` tool, sender in `_meta`) | ✅ checked (2026-10-15); dynamic tools also proven (2026-10-14), kept as fallback |
-| Grok starting a message (per-session MCP `send` tool) | ✅ proven (2026-10-14) |
-| Claude → stub → Codex → reply to Claude | ✅ proven (2026-10-14) |
-| Pi → stub → Codex → reply to Pi | ✅ proven (2026-10-14) |
-| Stub anchored on a real pid that lives exactly as long as its session | ❓ untested |
-| Telling a live Grok session from an old one | ❓ untested |
+| `codex-mcp.toml` | Merge into `~/.codex/config.toml`. It runs `dist/mcp.js` with the chosen state and pre-approves only this server's `send`, `reply`, `list_agents`, `message_status` tools. Apply it before starting the shared Codex app-server; an already-running server may need an owner-managed restart. |
+| `grok-config.toml` | Merge `[cli] use_leader = true` into `~/.grok/config.toml`. Review the Grok risk below first; the template does not remove a sandbox profile or change `permission_mode`. |
+| `agent-link-codex.zsh` | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex` and `codex`. |
+| `superset-preset.json` | Optionally create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
+| `local.agent-link.daemon.plist` | Optionally install/load the service yourself, instead of running the foreground daemon. Create the chosen state directory with mode 0700 **before** loading: launchd opens its logs first. |
 
-## Layout
+For example, after review, the optional launchd installation is an owner-run operation:
 
-| Path | What |
+```sh
+mkdir -p -m 700 "$AGENT_LINK_STATE" "$HOME/Library/LaunchAgents"
+cp .build/install/local.agent-link.daemon.plist "$HOME/Library/LaunchAgents/"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.agent-link.daemon.plist"
+```
+
+The service uses the absolute paths rendered at generation time and logs to
+`<state>/agentlinkd.log`. **agent-link never automatically edits** Codex/Grok config, shell startup
+files, LaunchAgents or Superset settings. Do not start a second daemon against the same state.
+
+## Manual daemon and operator CLI
+
+For a foreground daemon (without launchd):
+
+```sh
+node dist/daemon.js
+```
+
+In a second terminal, export the same `AGENT_LINK_STATE` and run:
+
+```sh
+node dist/cli.js status
+node dist/cli.js list
+node dist/cli.js trace
+node dist/cli.js trace msg_REPLACE_WITH_REAL_ID
+node dist/cli.js pause
+node dist/cli.js resume
+```
+
+- `status`: pause state, joined endpoint count, queued/unknown counts, proxy path and configured
+  adapter readiness. Readiness does **not** prove a live harness is connected.
+- `list`: joined endpoints, including exact ids/generations and native bindings (and the status
+  service). Use exact endpoint ids when names collide.
+- `trace`: stored messages; with an id, the message plus submission attempts and notices.
+- `pause` / `resume`: persistently stop/re-enable queued delivery. Pause does not cancel a turn
+  already submitted; expiry still runs.
+
+These inspection/control commands need a running daemon. `node dist/cli.js ensure` is different:
+it starts a detached daemon if needed, logs to `<state>/daemon.log`, and prints only the absolute
+Codex proxy socket path when available. The Codex launcher uses it; it fails if Codex is disabled.
+Stop a foreground daemon with Ctrl-C (SIGINT), or manage the installed service via launchd.
+
+State includes `mail.sqlite`, `daemon.json`, `tools.sock` and `codex.sock`. Restart can remove only
+exact recorded socket inodes belonging to a proven-dead daemon. Unknown/replaced sockets are not
+blindly unlinked: inspect ownership and ensure no daemon is running before manual intervention.
+Do not delete the mailbox to clear a socket error.
+
+## Join visible sessions
+
+### Codex: use the native proxy launcher
+
+After merging the MCP configuration and building, in an interactive **zsh**:
+
+```sh
+source .build/install/agent-link-codex.zsh
+codex
+codex resume
+codex fork
+codex -C /absolute/path/to/project
+```
+
+The function starts the shared upstream with `codex app-server daemon start`, obtains the
+agent-link proxy via `ensure`, and connects the TUI to `--remote unix://<state>/codex.sock`.
+The proxy observes the exact TUI thread attachment/disconnect and sends peer turns on that same
+native client. A direct-upstream TUI, `exec` or helper thread is not a joined sender/recipient.
+
+Bare/prompt launches, `resume` and `fork` are routed through the proxy. The launcher inserts
+`--remote` after `resume`/`fork` and adds **`-C "$PWD"` unless you supplied `-C`/`--cd`**. Without
+that flag, a remote thread can run in the app-server's folder instead of yours. Codex's own
+**folder-trust prompt** may appear for a new exact path; only the owner answers it, never agent-link.
+
+Non-TUI subcommands pass through unchanged, as do calls already specifying `--remote` or
+`--no-daemon` (those may remain off-network). No permission, sandbox or approval option is added
+or removed. In Superset, `command codex` still resolves through Superset's executable wrapper.
+Launcher argv/failure behavior is locally tested; native live `resume` and `fork` also passed with
+explicit cwd forwarding in an already-trusted folder. Persistent launchd installation remains manual.
+
+### Grok: leader, visible conversation, one open session per TUI
+
+After reviewing/merging the leader template, launch a visible Grok TUI:
+
+```sh
+grok --leader
+```
+
+Start a normal conversation yourself: **the home screen with no turn does not join**. The adapter
+requires a matching live TUI PID/start time, a proven socket link to the configured leader,
+resident roster membership, and conversation history. Saved history or leader residency alone
+is not liveness. Discovery uses `~/.grok/active_sessions.json` and `~/.grok/leader.sock` by default.
+agent-link attaches its own per-session MCP server through native `session/load`; there is no
+shared static Grok MCP identity to configure manually.
+
+Keep **one open session/tab per TUI process**. After `/new`, multiple open registry entries for
+the same TUI make visibility ambiguous: **all that TUI's sessions fail closed and leave the
+network**. Use a fresh single-session TUI to rejoin, and verify with `list`.
+
+**Accepted risk, not an ask-first assurance:** Grok leader mode refuses a sandbox profile. The
+approved/tested setup is unsandboxed with `permission_mode = "always-approve"`; a peer message can
+therefore run tools without a prompt. agent-link does not remove a profile or change that mode;
+a session retaining a sandbox profile stays off-network. A tested `--permission-mode default`
+flag still did not make the leader ask. **Grok ask-first safety is not established or supported by
+this MVP.** Native requests received by agent-link are refused, not approved, but that does not
+prevent Grok itself from always-approving. See the [Grok findings](docs/findings-2026-10-15-grok.md).
+
+### Claude Code and Pi: existing native messaging
+
+Start normal visible sessions with their native messaging prerequisites enabled. The daemon scans
+the native peer registry (default `~/.claude/sessions`) and verifies process/socket bindings.
+Codex/Grok endpoints appear as native peer stubs anchored on dedicated real PIDs. Use Claude's
+`ListAgents`/`SendMessage` or Pi's `claude-link` tool; no agent-link MCP configuration is required
+for these two harnesses. Claude/Pi direct peer routes remain native, outside the mailbox.
+
+For a request sent through a stub, put `[agent-link request]` at the **start** of the body.
+For a reply, send to the original sender's stub and start with
+`[agent-link reply_to=msg_REPLACE_WITH_REQUEST_ID]`, followed by whitespace/newline and the answer.
+Unmarked messages are notifications. Follow the exact request id in the received frame, not a
+name or whichever request was most recent.
+
+## MCP tools, identity and delivery meaning
+
+Codex and Grok expose the official-SDK MCP server's four tools (the harness may prefix their names):
+
+| Tool | Arguments |
 |---|---|
-| [`docs/design-overview.md`](docs/design-overview.md) | The design (revision 4): how Claude, Pi, Codex and Grok reach each other through agent-linkd; message rules, delivery, permissions, accepted risks, acceptance tests, decisions, review dispositions. The main input to the spec |
-| [`docs/diagrams/`](docs/diagrams/) | Architecture and Claude → Codex message-flow diagrams (HTML/SVG, revision 4) |
-| [`docs/findings-2026-10-15.md`](docs/findings-2026-10-15.md) | Checks behind the 2026-10-15 decisions: Codex MCP `_meta`, tool pre-approval, the Superset `codex` wrapper, daemon start, thread unload timing, Grok session listing |
-| [`docs/findings-2026-10-14.md`](docs/findings-2026-10-14.md) | Design spikes 1–6: approvals, Codex dynamic tools, MCP under `--remote`, Grok per-session MCP, stubs, Pi |
-| [`docs/findings-2026-10-13.md`](docs/findings-2026-10-13.md) | Feasibility spikes: protocol details, open questions, security constraints |
-| [`docs/suggestions/`](docs/suggestions/) | External reviews: `file-1.md` (of revision 1, folded into revision 2) and `file-2.md` (of revision 3, folded into revision 4) |
-| [`spikes/`](spikes/) | Throwaway clients and stand-in bridges from both spike rounds; reference for wire formats only |
-| [`research/`](research/) | Background research (ChatGPT, 2026-10-11): pi-claude-link vs agmsg, native socket options |
+| `list_agents` | `{ "filter": "optional name substring" }` or `{}` |
+| `send` | `{ "to": "exact endpoint id or unambiguous name", "body": "text", "kind": "request" }` (`kind` can also be `notification`) |
+| `reply` | `{ "message_id": "original request id", "body": "answer" }` |
+| `message_status` | `{ "message_id": "id sent or received by this session" }` |
 
-Related: `~/Projects/mac-setup/harness/pi/claude-link.md` (pi-claude-link install and review),
-`~/Projects/exploration-related/github-repos/pi-claude-link` (source, incl. `claude-protocol.ts`).
+There is no caller-supplied `from` or identity-registration tool. Codex identity is read only from
+harness-set **top-level MCP `_meta`** (`x-codex-turn-metadata.thread_id`, `callId`, with consistency
+checking of `threadId`), never model arguments. Grok identity comes from the per-session
+`AGENT_LINK_GROK_TOKEN` environment of the MCP process attached by the leader. Neither method
+joins an otherwise unjoined session. Working directory and display name are not identity.
+
+- `accepted` means **durably stored**, not read or acted on. Finish the sending turn; do not block
+  waiting for a reply. Bodies are limited to 16 KiB UTF-8; ambiguous names are rejected.
+- `delivered` means native transport/submission acknowledgement, **not model action, approval or
+  successful work**. Busy Codex/Grok sessions queue until idle. Native Claude/Pi scheduling still
+  applies. No synthetic Claude `delivered`/approval-release control receipt is sent.
+- Requests correlate to exact endpoint generations and request/turn ids. Explicit replies close
+  only their intended request; a clean, exactly attributed Codex/Grok turn can auto-forward one
+  answer. Human-contaminated output is not auto-forwarded; notifications/answers owe no answer.
+- An uncertain submission (including a crash around native submission) becomes `unknown` and is
+  **not blindly retried**. Inspect `trace` and the real conversation before deciding what to do;
+  resending as a new call may duplicate work. Durable call deduplication is not exactly-once action.
+- Closed/rebound endpoints are not silently retargeted. Expiry/failure notices are notifications,
+  not new requests. Pair/hop limits bound automatic exchanges.
+
+## Optional daemon configuration and environment
+
+`<state>/config.json` is optional; an absent file enables all three discovery paths. It is read on
+daemon startup, so restart deliberately after changes. Minimal example to disable unused paths:
+
+```json
+{
+  "codex": { "backend": "/absolute/path/to/app-server-control.sock" },
+  "peers": false,
+  "grok": false
+}
+```
+
+Supported optional fields (omit a block for defaults; set it to `false` to disable):
+
+| Block | Fields/defaults |
+|---|---|
+| `codex` | `backend`: `~/.codex/app-server-control/app-server-control.sock` |
+| `peers` | `registry`: `~/.claude/sessions`; `socketDir`: private owned native socket directory (auto-selects from the platform temp `cc-socks`, `/tmp/cc-socks`, `/tmp/cc-socks-<uid>` candidates) |
+| `grok` | `binary`: `grok`; `leaderSockets`: array, default `["~/.grok/leader.sock"]`; `registry`: `~/.grok/active_sessions.json`; `node`: running Node binary; `stallMs`: 300000, `submitMs`: 15000, `interactionMs`: 10000 |
+
+The `~` paths above describe defaults, **not JSON tilde expansion**; use absolute paths in your
+configuration. Grok's MCP script/socket are supplied by the daemon, not configurable fields.
+
+`AGENT_LINK_STATE` chooses the state directory. `AGENT_LINK_SOCKET` optionally overrides the
+owner-control/MCP socket (default `<state>/tools.sock`); keep it consistent across clients and
+daemon, with a private owned parent directory. Generated templates capture the state path, not a
+custom socket override. `AGENT_LINK_GROK_TOKEN` is adapter-managed, not an owner-assigned identity.
+
+## Validation
+
+Evidence already recorded by the build (not a claim that these checks ran during this README edit):
+
+| Evidence | Scope / limitation |
+|---|---|
+| **18 local tests** (`test`, `npm test`) | Mailbox/router, protocol fixtures, native proxy/stubs, launcher, official-SDK identity refusal, real SIGKILL recovery and stale-socket restart. Not a live harness matrix. |
+| [`live-codex`](docs/findings-2026-10-15-build-codex.md) | Two real visible same-folder Codex TUIs: production MCP request, exact receiver turn/correlated answer, membership removal on close. |
+| `live-peers` (recorded in `BRIEF.md`) | Real Claude, Pi and Codex TUIs, six directed routes and correlated replies; earlier failed runs and parser repair are recorded, not hidden. This is a **three-harness** check. |
+| [`grok-live`](docs/findings-2026-10-15-grok.md) | Real Grok TUIs/leader and adapter, visible delivery, busy queue, ambiguity/close behavior and token identity via a **fixture MCP server**, not the production MCP. See ex1/ex5 below for final production MCP and native lifecycle coverage. |
+
+`npm run check:ex1` through `npm run check:ex6` implement the brief's acceptance commands and all
+have recorded passes. `ex1` launches the real four-harness matrix, including **production Grok MCP**;
+`ex5` adds real Codex human-approval wait/queue/close and Grok busy/switch/close checks. `ex6` combines
+CLI/launcher/config tests with real native Codex resume/fork/cwd checks. The actual CLI also generated
+`.build/install/validated` and refused a second invocation without overwriting it.
+
+The [acceptance findings](docs/findings-2026-10-15-acceptance.md) distinguish real TUI proof, native
+protocol fixtures, offline tests and earlier failures. No persistent launchd installation or Grok
+ask-first result is claimed. Unix socket paths must remain short, particularly on macOS.
+
+For local development, record checks through the build lane:
+
+```sh
+~/.claude/build-lane/bin/build-check build -- npm run build
+~/.claude/build-lane/bin/build-check test -- npm test
+~/.claude/build-lane/bin/build-check demo -- npm run demo
+```
+
+The demo is **offline**, with a demonstration adapter. It is not live integration evidence. Live
+scripts require separate owner authorization for model calls, sessions and native runtime writes;
+do not run them as an ordinary unit-test step.
+
+## Further reading
+
+- [`docs/launcher.md`](docs/launcher.md): generated artifacts, exact argv rules and local test limits.
+- [`docs/findings-2026-10-15-remote.md`](docs/findings-2026-10-15-remote.md): Codex top-level identity metadata, remote cwd and folder trust.
+- [`docs/findings-2026-10-15-lifecycle.md`](docs/findings-2026-10-15-lifecycle.md): why saved threads/MCP process lifetime alone cannot prove a visible TUI.
+- [`docs/design-overview.md`](docs/design-overview.md), [`docs/diagrams/`](docs/diagrams/): revision-4 design background; dated proposal text is not current validation status.
+- [`docs/`](docs/), [`research/`](research/), [`spikes/`](spikes/): earlier evidence/reviews and throwaway experiments (not production launchers).
+- [`THIRD_PARTY.md`](THIRD_PARTY.md): native Claude peer protocol attribution.

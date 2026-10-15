@@ -50,7 +50,7 @@ Argument rules:
   and any call that already names `--remote` or `--no-daemon`.
 - No permission, approval or sandbox option is ever added or removed; the caller's are kept.
 
-## Integration contract for the CLI (parent-owned)
+## Packaged CLI
 
 - `agent-link ensure` (`node <root>/dist/cli.js ensure`): honour `AGENT_LINK_STATE`; start
   agent-linkd if it isn't running (or confirm the launchd one is) and its Codex native proxy is
@@ -58,15 +58,26 @@ Argument rules:
   print the reason on stderr and exit non-zero. The launcher passes the exit status through.
 - The proxy socket path must not contain a newline. The TUI connects to `unix://<proxy>`, never to
   the backend daemon socket.
-- An `install` command (if added) should write `templates(root, state)` into a directory and
-  print the owner actions above, not perform them.
+- `node <root>/dist/cli.js templates [output-directory]` writes the generated files into the
+  given directory (default `<cwd>/.build/install`) and prints owner instructions. It creates
+  private directories/files and uses exclusive-create: existing files are never overwritten.
+  It does not perform the installation actions above.
 
 ## What the checks prove
 
 `test/install.test.mjs` runs the generated launcher in real zsh 5.9 against fixture `codex` and
 `dist/cli.js` executables (paths containing `'`, `"`, `$`, backticks, `\`, `&`, `<`), parses the
 TOML with Python's `tomllib` and the plist with `plutil`, and checks that rendering creates no
-files. `test/install-mutations.py` confirms the tests fail when the launcher's key rules are
-broken. These prove argv construction and failure handling only. They don't prove that Codex
-resumes or forks the right session under `--remote`, that the proxy works, or that the config
-files are accepted by Codex, Grok or launchd at runtime; those need live checks.
+files. Authoring-time mutation checks in the isolated launcher lane killed all six tested
+regressions; those check receipts remain in `.build/checks.log`. These local tests own argv
+construction and failure handling, not native TUI behavior.
+
+`npm run check:ex6` separately passed real native Codex request/reply, close, resume and fork:
+resume preserved the original endpoint with a new generation, fork joined a distinct native
+thread, and both retained the exact caller folder. `check:ex1` covers the production proxy/MCP
+paths across all four real harnesses. Actual CLI template generation and no-overwrite behavior
+also passed. See [acceptance findings](findings-2026-10-15-acceptance.md).
+
+Persistent launchd installation, user configuration merging and Grok ask-first approvals were
+not performed or claimed tested. They remain owner actions; a parsed plist is not an installed
+service.

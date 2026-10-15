@@ -1,5 +1,5 @@
 // Real Claude, Pi+pi-claude-link and Codex TUIs. No transport or model substitutes.
-// This focused check is not the complete four-harness matrix (Grok is checked separately).
+// --matrix adds real Grok and verifies all 12 directed cross-harness routes.
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, openSync, closeSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -90,7 +90,22 @@ try {
   record('FAIL', String(error)); throw error;
 } finally {
   for (const id of panes) { try { cli('terminals', 'close', '--local', '--workspace', workspace, '--terminal', id); } catch {} }
-  daemon.kill('SIGTERM'); server.kill('SIGTERM'); closeSync(fd); await sleep(1500);
+  daemon.kill('SIGTERM'); server.kill('SIGTERM');
+  if (matrix) {
+    const lock = leader.replace(/\.sock$/, '') + '.lock';
+    if (existsSync(lock)) {
+      const pid = Number(readFileSync(lock, 'utf8').trim());
+      try {
+        const command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+        const sockets = execFileSync('lsof', ['-U', '-n', '-P', '-a', '-p', String(pid), '-F', 'n'], { encoding: 'utf8' });
+        assert.ok(/grok.*agent.*leader/.test(command) && sockets.split('\n').includes(`n${leader}`), 'refuse to kill an unproven leader');
+        process.kill(pid, 'SIGTERM'); record('test-leader-cleanup', { pid, socket: leader });
+      } catch (error) {
+        if (error.code !== 'ESRCH' && error.status !== 1) { record('cleanup-failed', String(error)); process.exitCode = 1; }
+      }
+    }
+  }
+  closeSync(fd); await sleep(1500);
   for (const c of [daemon, server]) if (c.exitCode === null && c.signalCode === null) c.kill('SIGKILL');
   console.log(`Evidence: ${state}`);
 }

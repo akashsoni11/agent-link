@@ -153,7 +153,10 @@ export class Router {
         let attempt: string | undefined;
         try {
           const readiness = adapter.probe ? await adapter.probe(e) : 'idle';
-          if (readiness === 'busy') return; // no native submission intent has been recorded
+          if (readiness === 'busy') {
+            this.store.patch(m.id, { reason: 'native busy; waiting for idle' });
+            return; // no native submission intent has been recorded
+          }
           const binding = this.store.endpoint(e.id);
           if (readiness === 'gone' || !binding.joined || binding.generation !== m.to_gen) {
             this.store.patch(m.id, { state: 'failed', reason: 'native binding gone before submission' });

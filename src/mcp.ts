@@ -17,10 +17,10 @@ const schemas = {
   message_status: { message_id: z.string() },
 };
 const descriptions = {
-  list_agents: 'List joined agents. Tools refuse sessions not joined to the shared daemon/leader.',
-  send: 'Store a peer notification or request. Accepted means stored, not acted on. Finish your turn; do not wait for a reply.',
-  reply: 'Answer one request addressed to your exact session. Other requests cannot be closed by this call.',
-  message_status: 'Read delivery and request state for a message you sent or received.',
+  list_agents: 'agent-link: list joined coding-agent sessions. Tools refuse sessions not joined to the shared daemon/leader.',
+  send: 'agent-link: send/store a peer notification or request. Accepted means stored, not acted on. Finish your turn; do not wait for a reply.',
+  reply: 'agent-link: answer one request addressed to your exact session. Other requests cannot be closed by this call.',
+  message_status: 'agent-link: read delivery and request state for a message you sent or received.',
 };
 for (const name of Object.keys(schemas) as (keyof typeof schemas)[]) {
   server.registerTool(name, { description: descriptions[name], inputSchema: schemas[name] }, async (args: Record<string, unknown>, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => {

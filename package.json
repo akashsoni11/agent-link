@@ -6,7 +6,13 @@
   "scripts": {
     "build": "tsc", "start": "node dist/daemon.js", "cli": "node dist/cli.js",
     "demo": "npm run build && node scripts/demo.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "check:ex1": "node scripts/live-peers.mjs --matrix",
+    "check:ex2": "node --test --test-name-pattern='identity|MCP|native stubs' test/router.test.mjs test/mcp.test.mjs test/stubs.test.mjs",
+    "check:ex3": "node --test --test-name-pattern='correlation|native Codex proxy|delivery:' test/router.test.mjs test/codex-proxy.test.mjs test/grok.test.mjs",
+    "check:ex4": "node --test --test-name-pattern='crash recovery|recovery|CLI|daemon scheduling' test/crash.test.mjs test/router.test.mjs test/cli.test.mjs test/daemon-queue.test.mjs",
+    "check:ex5": "node --test test/codex-proxy.test.mjs test/grok.test.mjs test/stubs.test.mjs && node scripts/live-codex.mjs --lifecycle && node scripts/grok-live.mjs .build/live/grok-ex5.json",
+    "check:ex6": "node --test test/cli.test.mjs test/install.test.mjs && node scripts/live-codex.mjs --resume-fork"
   },
   "dependencies": { "@modelcontextprotocol/sdk": "^1.25.0", "ws": "^8.18.3", "zod": "^3.25.0" },
   "devDependencies": { "typescript": "^5.9.0", "@types/node": "^22.19.0", "@types/ws": "^8.18.0" }

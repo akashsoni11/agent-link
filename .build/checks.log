@@ -60,3 +60,56 @@
 2026-10-15T11:37:11Z	test	0	4	npm test
 2026-10-15T11:37:53Z	integration-syntax	0	0	node --check scripts/live-peers.mjs
 2026-10-15T11:37:53Z	whitespace	0	0	git diff --check
+2026-10-15T11:45:25Z	live-script-syntax	0	0	bash -c node\ --check\ scripts/live-codex.mjs\ \&\&\ node\ --check\ scripts/live-peers.mjs
+2026-10-15T11:45:35Z	ex2	0	0	npm run check:ex2
+2026-10-15T11:45:35Z	ex3	0	3	npm run check:ex3
+2026-10-15T11:45:38Z	ex4	0	1	npm run check:ex4
+2026-10-15T11:45:39Z	ex6	0	2	npm run check:ex6
+2026-10-15T11:45:25Z	ex5	1	26	npm run check:ex5
+2026-10-15T11:46:55Z	matrix-debug	0	0	bash -c AGENT_LINK_STATE=\"\$PWD/.build/live/mx-1792064662489\"\ node\ dist/cli.js\ trace\ \>\ .build/live/matrix-trace.json\;\ superset\ terminals\ list\ --local\ --workspace\ a803b977-cc52-43b0-9a9f-cd4f1b10f586\ --json\ \>\ .build/live/matrix-terminals.json
+2026-10-15T11:47:17Z	matrix-sender-debug	0	1	bash -c superset\ terminals\ read\ --local\ --workspace\ a803b977-cc52-43b0-9a9f-cd4f1b10f586\ --terminal\ 2c77bfe0-76da-4073-8c1d-9ded4811bb01\ --max-lines\ 100\ --json\ \>\ .build/live/matrix-sender-debug.json
+2026-10-15T11:44:22Z	ex1	1	211	npm run check:ex1
+2026-10-15T11:48:17Z	matrix-mcp-debug	0	1	node --input-type=module -e import\ \{RPC\}\ from\ \"./dist/rpc.js\"\;\ const\ r=await\ RPC.websocket\(process.cwd\(\)+\"/.build/live/mx-1792064662489/up.sock\"\)\;\ try\{await\ r.call\(\"initialize\"\,\{clientInfo:\{name:\"agent-link-diagnostic\"\,version:\"0.1\"\}\,capabilities:\{experimentalApi:true\}\}\)\;r.notify\(\"initialized\"\,\{\}\)\;\ console.log\(JSON.stringify\(await\ r.call\(\"mcpServerStatus/list\"\,\{serverName:\"agent-link\"\,limit:20\}\)\,null\,2\)\)\}finally\{r.close\(\)\}
+2026-10-15T11:46:55Z	ex5	1	88	npm run check:ex5
+2026-10-15T11:48:43Z	matrix-thread-mcp-debug	1	0	node --input-type=module -e import\ \{RPC\}\ from\ \"./dist/rpc.js\"\;import\{call\}from\"./dist/ipc.js\"\;const\ base=process.cwd\(\)+\"/.build/live/mx-1792064662489\"\;const\ agents=await\ call\(base+\"/tools.sock\"\,\{method:\"list\"\}\)\;const\ r=await\ RPC.websocket\(base+\"/up.sock\"\)\;try\{await\ r.call\(\"initialize\"\,\{clientInfo:\{name:\"agent-link-diagnostic\"\,version:\"0.1\"\}\,capabilities:\{experimentalApi:true\}\}\)\;r.notify\(\"initialized\"\,\{\}\)\;for\(const\ e\ of\ agents.filter\(e=\>e.harness===\"codex\"\)\)\{console.log\(JSON.stringify\(\{id:e.id\,native:e.native\,status:await\ r.call\(\"mcpServerStatus/list\"\,\{serverName:\"agent-link\"\,threadId:e.native\,limit:20\}\)\}\,null\,2\)\)\}\}finally\{r.close\(\)\}
+2026-10-15T11:49:16Z	matrix-failure-inspect	0	0	node --input-type=module -e import\{DatabaseSync\}from\"node:sqlite\"\;const\ d=new\ DatabaseSync\(\".build/live/mx-1792064662489/mail.sqlite\"\,\{readOnly:true\}\)\;console.log\(JSON.stringify\(d.prepare\(\"select\ native\,id\,harness\,joined\ from\ endpoints\"\).all\(\)\)\)\;d.close\(\)\;
+2026-10-15T11:51:02Z	build	0	1	npm run build
+2026-10-15T11:51:50Z	mcp-discovery-before	1	0	node --test test/mcp.test.mjs
+2026-10-15T11:44:45Z	docs-source	0	0	node --input-type=module -e $'\nimport assert from "node:assert/strict";\nimport {readFileSync, existsSync} from "node:fs";\nconst read = p => readFileSync(p, "utf8");\nconst doc = read("README.md");\nconst pkg = JSON.parse(read("package.json"));\nassert.equal(pkg.engines.node, ">=22.13");\nfor (const name of ["build", "test", "demo"]) assert.ok(pkg.scripts[name]);\nfor (let i = 1; i <= 6; i++) assert.equal(pkg.scripts[`check:ex${i}`], undefined);\nfor (const cmd of ["status", "list", "trace", "pause", "resume", "ensure", "templates"]) {\n  assert.ok(doc.includes(`node dist/cli.js ${cmd}`));\n  assert.ok(read("src/cli.ts").includes(cmd));\n}\nfor (const tool of ["list_agents", "send", "reply", "message_status"]) {\n  assert.ok(doc.includes(`\\`${tool}\\``));\n  assert.ok(read("src/mcp.ts").includes(`${tool}:`));\n}\nfor (const file of ["codex-mcp.toml", "grok-config.toml", "agent-link-codex.zsh", "superset-preset.json"]) {\n  assert.ok(doc.includes(file)); assert.ok(read("src/install.ts").includes(file));\n}\nfor (const field of ["binary", "leaderSockets", "registry", "node", "stallMs", "submitMs", "interactionMs"]) {\n  assert.ok(doc.includes(`\\`${field}\\``)); assert.ok(read("src/grok.ts").includes(`${field}?:`));\n}\nassert.ok(read("src/paths.ts").includes("AGENT_LINK_STATE"));\nassert.ok(read("src/paths.ts").includes("AGENT_LINK_SOCKET"));\nfor (const [, target] of doc.matchAll(/\\]\\(([^)]+)\\)/g)) {\n  if (!target.startsWith("https:") && !target.startsWith("#")) assert.ok(existsSync(target), target);\n}\nconsole.log("README CLI/tool/template/config references and local links match this checkout; planned ex1-ex6 scripts are absent. No runtime calls made.");\n'
+2026-10-15T11:44:52Z	docs-diff	0	0	git diff --check
+2026-10-15T11:43:34Z	daemon-queue-build	0	1	npm run build
+2026-10-15T11:43:35Z	daemon-queue	0	1	node --test test/daemon-queue.test.mjs
+2026-10-15T11:43:58Z	daemon-queue-regression-mutant	1	3	node --test test/daemon-queue.test.mjs
+2026-10-15T11:44:01Z	daemon-queue-restore-build	0	1	npm run build
+2026-10-15T11:44:02Z	daemon-queue-restored	0	1	node --test test/daemon-queue.test.mjs
+2026-10-15T11:44:17Z	daemon-queue-suite	1	4	npm test
+2026-10-15T11:44:40Z	daemon-queue-repeat	0	6	bash -c for\ run\ in\ 1\ 2\ 3\ 4\ 5\;\ do\ node\ --test\ test/daemon-queue.test.mjs\ \|\|\ exit\;\ done
+2026-10-15T11:44:45Z	daemon-queue-diff	0	0	git diff --check
+2026-10-15T11:44:45Z	daemon-queue-no-staged	0	0	bash -c test\ -z\ \"\$\(git\ diff\ --cached\ --name-only\)\"\ \&\&\ git\ status\ --short\ \&\&\ git\ diff\ --numstat\ \&\&\ wc\ -l\ test/daemon-queue.test.mjs
+2026-10-15T11:44:56Z	daemon-queue-siblings	0	1	node --test test/daemon-queue.test.mjs test/codex-proxy.test.mjs test/queue.test.mjs
+2026-10-15T11:44:57Z	daemon-queue-stubs-isolated	1	1	node --test test/stubs.test.mjs
+2026-10-15T11:45:11Z	daemon-queue-new-file-whitespace	1	0	git diff --no-index --check /dev/null test/daemon-queue.test.mjs
+2026-10-15T11:45:19Z	daemon-queue-new-file-whitespace-verified	0	0	bash -c output=\$\(git\ diff\ --no-index\ --check\ /dev/null\ test/daemon-queue.test.mjs\ 2\>\&1\)\;\ result=\$\?\;\ printf\ \"%s\"\ \"\$output\"\;\ test\ -z\ \"\$output\"\ \&\&\ test\ \"\$result\"\ -le\ 1
+2026-10-15T11:45:19Z	daemon-queue-final-state	0	0	bash -c test\ -z\ \"\$\(git\ diff\ --cached\ --name-only\)\"\ \&\&\ git\ status\ --short\ \&\&\ printf\ \"\\nTracked\ diff:\\n\"\ \&\&\ git\ diff\ --stat\ \&\&\ printf\ \"\\nNew\ test:\\n\"\ \&\&\ wc\ -l\ test/daemon-queue.test.mjs
+2026-10-15T11:53:08Z	mcp-discovery	1	0	node --test test/mcp.test.mjs
+2026-10-15T11:53:08Z	daemon-queue	0	1	node --test test/daemon-queue.test.mjs
+2026-10-15T11:53:29Z	build	0	1	npm run build
+2026-10-15T11:53:30Z	test	0	4	npm test
+2026-10-15T11:53:34Z	ex1	0	57	npm run check:ex1
+2026-10-15T11:53:34Z	ex5	0	96	npm run check:ex5
+2026-10-15T11:57:21Z	mcp-discovery	0	1	node --test test/mcp.test.mjs
+2026-10-15T11:57:43Z	pi-worker-cleanup	0	0	node --input-type=module -e import\{readFileSync\}from\"node:fs\"\;import\{execFileSync\}from\"node:child_process\"\;import\ assert\ from\"node:assert/strict\"\;const\ rows=readFileSync\(\".build/lanes/pi-worker-rpc.jsonl\"\,\"utf8\"\).trim\(\).split\(\"\\n\"\).map\(JSON.parse\)\;const\ done=rows.filter\(r=\>r.kind===\"terminal-status\"\).at\(-1\).value\;assert.equal\(done.details.workflowTerminalProof.state\,\"observed\"\)\;assert.equal\(done.details.workflowTerminalProof.children.length\,2\)\;assert.ok\(done.details.workflowTerminalProof.children.every\(c=\>c.state===\"observed\"\)\)\;const\ fact=execFileSync\(\"ps\"\,\[\"-p\"\,\"90506\"\,\"-o\"\,\"ppid=\,command=\"\]\,\{encoding:\"utf8\"\}\).trim\(\)\;assert.match\(fact\,/\^90486\\s+pi\\s\*\$/\)\;process.kill\(90506\,\"SIGTERM\"\)\;console.log\(\"Both\ native\ Pi\ child\ processes\ proved\ terminal\;\ closed\ only\ their\ disposable\ controller\ host.\"\)\;
+2026-10-15T11:41:59Z	pi-native-workers	1	944	node .build/lanes/run-pi-workers.mjs
+2026-10-15T11:57:21Z	ex6	0	29	npm run check:ex6
+2026-10-15T12:00:55Z	ex2	0	1	npm run check:ex2
+2026-10-15T12:00:56Z	ex3	0	3	npm run check:ex3
+2026-10-15T12:00:59Z	ex4	0	1	npm run check:ex4
+2026-10-15T12:01:00Z	demo	0	1	npm run demo
+2026-10-15T12:01:01Z	ex1	0	89	npm run check:ex1
+2026-10-15T12:02:30Z	template-cli	0	0	node dist/cli.js templates .build/install/validated
+2026-10-15T12:02:30Z	template-cli-no-overwrite	0	0	node --input-type=module -e import\{spawnSync\}from\"node:child_process\"\;import\{readFileSync\}from\"node:fs\"\;import\ assert\ from\"node:assert/strict\"\;const\ p=\".build/install/validated/codex-mcp.toml\"\,before=readFileSync\(p\,\"utf8\"\)\;const\ r=spawnSync\(process.execPath\,\[\"dist/cli.js\"\,\"templates\"\,\".build/install/validated\"\]\,\{encoding:\"utf8\"\}\)\;assert.notEqual\(r.status\,0\)\;assert.match\(r.stderr\,/EEXIST/\)\;assert.equal\(readFileSync\(p\,\"utf8\"\)\,before\)\;console.log\(\"Existing\ rendered\ files\ were\ not\ overwritten\;\ no\ user\ settings\ installed.\"\)\;
+2026-10-15T12:01:01Z	ex5	0	122	npm run check:ex5
+2026-10-15T12:09:41Z	build	0	1	npm run build
+2026-10-15T12:09:42Z	test	0	4	npm test
+2026-10-15T12:09:46Z	integration-syntax	0	0	bash -c for\ path\ in\ scripts/\*.mjs\ test/\*.mjs\;\ do\ node\ --check\ \"\$path\"\ \|\|\ exit\;\ done
+2026-10-15T12:09:46Z	whitespace	0	0	git diff --check

@@ -18,6 +18,8 @@ test('MCP: official SDK cannot join a helper or spoof caller identity in argumen
   const transport = new StdioClientTransport({ command: process.execPath, args: [resolve('dist/mcp.js')], env: { ...process.env, AGENT_LINK_STATE: state }, stderr: 'pipe' });
   t.after(async () => { await client.close(); await daemon.close(); if (previous === undefined) delete process.env.AGENT_LINK_STATE; else process.env.AGENT_LINK_STATE = previous; rmSync(state, { recursive: true }); });
   await client.connect(transport);
+  const inventory = await client.listTools();
+  assert.ok(inventory.tools.some(t => t.name === 'send' && /agent-link/.test(t.description)), 'native codemode discovery must find the messaging tool by product description even when names are unqualified');
   const spoofed = await client.callTool({ name: 'send', arguments: {
     to: 'anyone', body: 'must never be accepted', kind: 'notification',
     _meta: { 'x-codex-turn-metadata': { thread_id: 'spoofed-visible-thread' }, callId: 'spoofed-call' }, from: 'agent-link',
