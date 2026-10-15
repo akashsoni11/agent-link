@@ -62,6 +62,9 @@ test('inspection: capability discovery, retained identities, validation and stru
     await assert.rejects(f.api(method, args), e => e.code === code);
   }
   assert.equal((await f.api('status')).paused, true, 'legacy client helpers still work');
+  await f.restart();
+  const retained = (await f.api('endpoints', { include_left: true })).find(e => e.id === f.b.id);
+  assert.equal(retained.name, 'recipient'); assert.equal(retained.left_at, left.left_at);
 });
 
 test('cursor: migration, pagination, conversation filtering, changes and restart preserve cursors', async t => {
@@ -186,6 +189,15 @@ test('resolution: in-flight refusal, durable done/drop/resend, sender notice and
   f.peer('recipient');
   const queued = f.send('not-resolvable').id;
   await assert.rejects(f.api('resolve', { id: queued, action: 'drop' }), e => e.code === 'INVALID_STATE');
+  let budgetReached = false;
+  for (let i = 0; i < 30; i++) {
+    try { f.send(`budget-${i}`); }
+    catch (error) { assert.match(error.message, /pair budget exceeded/); budgetReached = true; break; }
+  }
+  assert.ok(budgetReached);
+  await assert.rejects(f.api('resolve', { id: failed, action: 'resend', confirm_duplicate: true }), e => e.code === 'STALE_ENDPOINT');
+  const current = f.daemon.store.message(queued); f.daemon.store.patch(current.id, { state: 'failed' });
+  await assert.rejects(f.api('resolve', { id: current.id, action: 'resend', confirm_duplicate: true }), e => e.code === 'PAIR_BUDGET');
 });
 
 test('diagnostics: native peer refusals are visible without admission, activity is native not seen', async t => {

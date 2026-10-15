@@ -52,7 +52,7 @@ export class Subscriptions {
         const size = Buffer.byteLength(line);
         if (bytes && bytes + size > 64 * 1024) break;
         bytes += size;
-        if (conn.writableLength + size > 128 * 1024 || !conn.write(line)) {
+        if (conn.writableLength + size > 128 * 1024 - 1024 || !conn.write(line)) {
           this.resync(conn, 'slow subscriber; refresh endpoints and messages'); break;
         }
         this.clients.set(conn, event.seq);

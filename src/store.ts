@@ -76,7 +76,7 @@ export class Store {
           UPDATE events SET data=(SELECT json_object(${json('messages', 'm')}) FROM messages m WHERE m.id=NEW.id) WHERE seq=last_insert_rowid();
         END;`);
       this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_endpoint_${op} AFTER ${op} ON endpoints
-        ${op === 'UPDATE' ? 'WHEN OLD.joined IS NOT NEW.joined OR OLD.generation IS NOT NEW.generation OR OLD.name IS NOT NEW.name OR OLD.cwd IS NOT NEW.cwd OR OLD.activity IS NOT NEW.activity OR OLD.pid IS NOT NEW.pid' : ''}
+        ${op === 'UPDATE' ? 'WHEN OLD.joined IS NOT NEW.joined OR OLD.generation IS NOT NEW.generation OR OLD.name IS NOT NEW.name OR OLD.cwd IS NOT NEW.cwd OR OLD.activity IS NOT NEW.activity OR OLD.pid IS NOT NEW.pid OR OLD.seen IS NOT NEW.seen OR OLD.binding IS NOT NEW.binding OR OLD.left_at IS NOT NEW.left_at' : ''}
         BEGIN INSERT INTO events(type,data) VALUES(${op === 'INSERT' ? "'endpoint.joined'" : "CASE WHEN OLD.joined=0 AND NEW.joined=1 THEN 'endpoint.joined' WHEN OLD.joined=1 AND NEW.joined=0 THEN 'endpoint.left' ELSE 'endpoint.changed' END"},json_object(${json('endpoints', 'NEW')})); END;`);
       for (const [table, type] of [['attempts', 'attempt'], ['notices', 'notice'], ['settings', 'paused']]) {
         this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_${table}_${op} AFTER ${op} ON ${table}

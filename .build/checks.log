@@ -134,3 +134,15 @@
 2026-10-15T15:53:10Z	pid-diagnostic	0	1	node --input-type=module -e import\{createServer\,connect\}from\"node:net\"\;import\{execFileSync\}from\"node:child_process\"\;import\{peerPid\}from\"./dist/peer-pid.js\"\;import\{rm\}from\"node:fs/promises\"\;const\ path=process.cwd\(\)+\"/.build/runtime/pid-probe.sock\"\;const\ s=createServer\(async\ c=\>\{console.log\(\"fd\"\,c._handle.fd\)\;console.log\(execFileSync\(\"lsof\"\,\[\"-U\"\,\"-n\"\,\"-P\"\,\"-a\"\,\"-p\"\,String\(process.pid\)\,\"-d\"\,String\(c._handle.fd\)\,\"-F\"\,\"pfdn\"\]\,\{encoding:\"utf8\"\}\)\)\;console.log\(execFileSync\(\"lsof\"\,\[\"-U\"\,\"-n\"\,\"-P\"\,\"-a\"\,\"-p\"\,String\(process.pid\)\,\"-F\"\,\"pfdn\"\]\,\{encoding:\"utf8\"\}\)\)\;console.log\(\"pid\"\,await\ peerPid\(c\)\)\;c.destroy\(\)\;s.close\(\)\;\}\)\;s.listen\(path\,\(\)=\>connect\(path\).on\(\"error\"\,console.error\)\)\;await\ new\ Promise\(r=\>s.on\(\"close\"\,r\)\)\;await\ rm\(path\,\{force:true\}\)\;
 2026-10-15T15:53:31Z	build	0	0	npm run build
 2026-10-15T15:53:31Z	native-diagnostics	0	4	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/codex-proxy.test.mjs test/grok.test.mjs
+2026-10-15T15:59:33Z	build	0	1	npm run build
+2026-10-15T15:59:34Z	ex1	0	0	node --test --test-name-pattern=inspection test/owner-api.test.mjs
+2026-10-15T15:59:34Z	ex2	0	0	node --test --test-name-pattern=cursor test/owner-api.test.mjs
+2026-10-15T15:59:34Z	ex3	0	11	node --test --test-name-pattern=subscription test/owner-api.test.mjs
+2026-10-15T15:59:46Z	ex4	0	0	node --test --test-name-pattern=resolution test/owner-api.test.mjs
+2026-10-15T15:59:46Z	ex5	0	0	node --test --test-name-pattern=diagnostics test/owner-api.test.mjs
+2026-10-15T15:59:46Z	tests	0	11	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-15T15:59:57Z	demo-owner	0	1	npm run demo:owner
+2026-10-15T15:59:58Z	demo	0	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm run demo
+2026-10-15T15:59:59Z	whitespace	0	0	git diff --check
+2026-10-15T16:00:35Z	syntax	0	1	bash -c node\ --check\ scripts/demo-owner.mjs\ \&\&\ node\ --check\ test/owner-api.test.mjs
+2026-10-15T16:00:36Z	whitespace	0	0	git diff --check

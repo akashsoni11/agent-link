@@ -9,7 +9,11 @@ It does **not** wrap the TUIs or inject keystrokes. Sessions keep their own appr
 See [acceptance evidence and limits](docs/findings-2026-10-15-acceptance.md). This is a single-user
 local bridge, not a sandbox or a secure boundary between agents.
 The completed matrix is separate from the local protocol/recovery tests and earlier live slices.
-[`BRIEF.md`](BRIEF.md) records the checks and delivery review; see [Validation](#validation).
+The [archived messaging brief](.build/briefs/2026-10-15-four-harness-messaging.md) records that
+build's checks/review; see [Validation](#validation). The current [`BRIEF.md`](BRIEF.md) covers
+the versioned [owner socket API](docs/owner-api.md): capabilities, retained endpoints/native
+activity, discovery diagnostics, mailbox cursors, bounded subscriptions and audited resolution.
+Owner composition (`owner.send`) is deferred pending its frame-policy decision.
 
 ## Prerequisites
 
@@ -96,9 +100,16 @@ node dist/cli.js resume
   adapter readiness. Readiness does **not** prove a live harness is connected.
 - `list`: joined endpoints, including exact ids/generations and native bindings (and the status
   service). Use exact endpoint ids when names collide.
-- `trace`: stored messages; with an id, the message plus submission attempts and notices.
+- `trace`: stored messages; with an id, the message plus submission attempts, notices and owner-action audit.
 - `pause` / `resume`: persistently stop/re-enable queued delivery. Pause does not cancel a turn
   already submitted; expiry still runs.
+
+App clients should use the [versioned owner API](docs/owner-api.md), not poll the whole `trace`
+mailbox. CLI equivalents include `hello`, `endpoints --include-left`, `candidates`,
+`messages '{"after_seq":0}'`, `subscribe 0`, and explicit
+`resolve <id> <done|drop|resend> [--confirm-duplicate]`. Try `npm run demo:owner` for an offline
+walkthrough with native discovery disabled. **Restart your daemon deliberately after upgrading**
+to load the new socket methods; compilation does not replace an already-running process.
 
 These inspection/control commands need a running daemon. `node dist/cli.js ensure` is different:
 it starts a detached daemon if needed, logs to `<state>/daemon.log`, and prints only the absolute
@@ -208,7 +219,9 @@ joins an otherwise unjoined session. Working directory and display name are not 
   answer. Human-contaminated output is not auto-forwarded; notifications/answers owe no answer.
 - An uncertain submission (including a crash around native submission) becomes `unknown` and is
   **not blindly retried**. Inspect `trace` and the real conversation before deciding what to do;
-  resending as a new call may duplicate work. Durable call deduplication is not exactly-once action.
+  resending as a new call may duplicate work. The owner API can mark it `resolved` (owner-confirmed
+  arrival, **not** daemon-observed delivery), drop it with a sender notice, or explicitly resend
+  with duplicate confirmation and provenance/audit. Durable call deduplication is not exactly-once action.
 - Closed/rebound endpoints are not silently retargeted. Expiry/failure notices are notifications,
   not new requests. Pair/hop limits bound automatic exchanges.
 
@@ -247,13 +260,14 @@ Evidence already recorded by the build (not a claim that these checks ran during
 
 | Evidence | Scope / limitation |
 |---|---|
-| **18 local tests** (`test`, `npm test`) | Mailbox/router, protocol fixtures, native proxy/stubs, launcher, official-SDK identity refusal, real SIGKILL recovery and stale-socket restart. Not a live harness matrix. |
+| **18 original local tests**, plus owner-API tests (`tests`, `npm test`) | Mailbox/router, protocol fixtures, native proxy/stubs, launcher, official-SDK identity refusal, real SIGKILL recovery and stale-socket restart. Not a live harness matrix. |
 | [`live-codex`](docs/findings-2026-10-15-build-codex.md) | Two real visible same-folder Codex TUIs: production MCP request, exact receiver turn/correlated answer, membership removal on close. |
-| `live-peers` (recorded in `BRIEF.md`) | Real Claude, Pi and Codex TUIs, six directed routes and correlated replies; earlier failed runs and parser repair are recorded, not hidden. This is a **three-harness** check. |
+| `live-peers` (recorded in the archived messaging brief) | Real Claude, Pi and Codex TUIs, six directed routes and correlated replies; earlier failed runs and parser repair are recorded, not hidden. This is a **three-harness** check. |
 | [`grok-live`](docs/findings-2026-10-15-grok.md) | Real Grok TUIs/leader and adapter, visible delivery, busy queue, ambiguity/close behavior and token identity via a **fixture MCP server**, not the production MCP. See ex1/ex5 below for final production MCP and native lifecycle coverage. |
 
-`npm run check:ex1` through `npm run check:ex6` implement the brief's acceptance commands and all
-have recorded passes. `ex1` launches the real four-harness matrix, including **production Grok MCP**;
+`npm run check:ex1` through `npm run check:ex6` implement the **archived messaging brief's**
+acceptance commands and have historical recorded passes. They are not this API build's local
+`ex1`–`ex5` checks, and the live matrix was not rerun for the API extension. `ex1` launches the real four-harness matrix, including **production Grok MCP**;
 `ex5` adds real Codex human-approval wait/queue/close and Grok busy/switch/close checks. `ex6` combines
 CLI/launcher/config tests with real native Codex resume/fork/cwd checks. The actual CLI also generated
 `.build/install/validated` and refused a second invocation without overwriting it.
@@ -276,6 +290,7 @@ do not run them as an ordinary unit-test step.
 
 ## Further reading
 
+- [`docs/owner-api.md`](docs/owner-api.md): versioned app socket contract, cursors/events, explicit owner resolution and audit.
 - [`docs/launcher.md`](docs/launcher.md): generated artifacts, exact argv rules and local test limits.
 - [`docs/findings-2026-10-15-remote.md`](docs/findings-2026-10-15-remote.md): Codex top-level identity metadata, remote cwd and folder trust.
 - [`docs/findings-2026-10-15-lifecycle.md`](docs/findings-2026-10-15-lifecycle.md): why saved threads/MCP process lifetime alone cannot prove a visible TUI.

@@ -15,7 +15,7 @@ export async function listen(socket: string, handler: (request: any) => Promise<
   // Never unlink an unknown socket (including another live daemon's).
   const exists = await lstat(socket).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
   if (exists) throw new Error(`socket already exists; inspect its owner before removing: ${socket}`);
-  const server = createServer({ allowHalfOpen: true }, conn => {
+  const server = createServer({ allowHalfOpen: true, highWaterMark: 128 * 1024 }, conn => {
     let buf = ''; let served = false;
     conn.setEncoding('utf8'); conn.setTimeout(10_000, () => conn.destroy());
     conn.on('error', () => {});

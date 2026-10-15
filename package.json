@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc", "start": "node dist/daemon.js", "cli": "node dist/cli.js",
     "demo": "npm run build && node scripts/demo.mjs",
+    "demo:owner": "npm run build && node scripts/demo-owner.mjs",
     "test": "node --test test/*.test.mjs",
     "check:ex1": "node scripts/live-peers.mjs --matrix",
     "check:ex2": "node --test --test-name-pattern='identity|MCP|native stubs' test/router.test.mjs test/mcp.test.mjs test/stubs.test.mjs",
