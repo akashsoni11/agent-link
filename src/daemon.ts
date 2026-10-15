@@ -12,6 +12,8 @@ import { Peers } from './peers.js';
 import { Stubs } from './stubs.js';
 import { acquireLock } from './lock.js';
 import { Grok, type GrokOptions } from './grok.js';
+import { ownerRead, Subscriptions } from './owner.js';
+import { APIError } from './errors.js';
 
 export type Configuration = {
   codex?: false | { backend?: string };
@@ -28,10 +30,12 @@ export async function startDaemon() {
   const lock = await acquireLock(dir);
   let store: Store | undefined; let router: Router | undefined;
   let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;
-  let ready = false; let stopping = false;
+  let ready = false; let stopping = false; let subscriptions: Subscriptions | undefined;
   const server = await listen(toolSocket(), async request => {
-    if (!store || !router || !ready) throw new Error('daemon is starting');
+    if (!store || !router || !ready) throw new APIError('STARTING', 'daemon is starting');
     switch (request.method) {
+      case 'hello': case 'endpoints': case 'candidates': case 'messages': return ownerRead(store, router, request);
+      case 'resolve': return router.ownerResolve(request);
       case 'list': return store.endpoints().filter(e => e.joined);
       case 'pause': store.pause(true); return { paused: true };
       case 'resume': store.pause(false); return { paused: false };
@@ -66,8 +70,12 @@ export async function startDaemon() {
           default: throw new Error('unknown tool');
         }
       }
-      default: throw new Error('unknown owner-control method');
+      default: throw new APIError('UNKNOWN_METHOD', 'unknown owner-control method');
     }
+  }, (request, conn) => {
+    if (request.method !== 'subscribe') return false;
+    if (!ready || !subscriptions) throw new APIError('STARTING', 'daemon is starting');
+    subscriptions.subscribe(request, conn); return true;
   }).catch(async error => { await lock.release(); throw error; });
   await lock.socket(toolSocket());
   const inode = (await lstat(toolSocket())).ino;
@@ -76,6 +84,7 @@ export async function startDaemon() {
     // Bind first: another daemon must not open/recover this database during a submission.
     const db = await open(join(dir, 'mail.sqlite'), 'a', 0o600); await db.close();
     store = new Store(join(dir, 'mail.sqlite')); router = new Router(store);
+    subscriptions = new Subscriptions(store);
     // The gateway consumes status acknowledgements without ever starting an answer turn.
     router.adapters.set('service', { async deliver() { return { state: 'delivered' as const }; } });
     for (const e of store.endpoints()) if (e.harness !== 'service') store.leave(e.id);
@@ -112,20 +121,21 @@ export async function startDaemon() {
           .catch(error => console.error(String(error))).finally(() => { lastDiscovery = Date.now(); discovery = undefined; });
       }
       if (stubs && !projection) projection = stubs.refresh().catch(error => console.error(String(error))).finally(() => { projection = undefined; });
-      codex?.flush(); grok?.flush(); router!.expire(); router!.drainNotices(service);
+      store!.pruneEvents(); codex?.flush(); grok?.flush(); router!.expire(); router!.drainNotices(service);
       void router!.tick().catch(error => console.error(String(error)));
     };
     ready = true;
     tick();
     interval = setInterval(() => { try { tick(); } catch (error) { console.error(String(error)); } }, 300);
   } catch (error) {
-    stopping = true; await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); server.close(); store?.close();
+    stopping = true; await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); subscriptions?.close(); server.close(); store?.close();
     await removeOwnedSocket(toolSocket(), inode); await lock.release(); throw error;
   }
   async function close() {
     if (stopping) return; stopping = true;
     if (interval) clearInterval(interval);
     await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
+    subscriptions?.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
     store?.close(); await removeOwnedSocket(toolSocket(), inode); await lock.release();
   }

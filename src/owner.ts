@@ -1,0 +1,62 @@
+import type { Socket } from 'node:net';
+import { createRequire } from 'node:module';
+import { Store, type Endpoint } from './store.js';
+import { Router } from './router.js';
+import { APIError, integer } from './errors.js';
+
+const version: string = createRequire(import.meta.url)('../package.json').version;
+export const OWNER_METHODS = ['hello', 'endpoints', 'candidates', 'messages', 'subscribe', 'resolve', 'list', 'trace', 'status', 'pause', 'resume'];
+export const TESTED = { codex: '0.162.x', grok: '1.0.52' };
+export const publicEndpoint = (e: Endpoint) => ({ ...e, joined: Boolean(e.joined) });
+export function ownerRead(store: Store, router: Router, request: any): unknown {
+  switch (request.method) {
+    case 'hello': return { api: 1, version, methods: OWNER_METHODS, limits: { ...router.limits, body_max: 16 * 1024 }, tested: TESTED,
+      events: { retained: 10_000, batch: 256, buffer_max: 128 * 1024 }, pid: { codex: 'unavailable on Node socket API; null unless independently verified' } };
+    case 'endpoints':
+      if (request.include_left !== undefined && typeof request.include_left !== 'boolean') throw new APIError('INVALID_ARGUMENT', 'include_left must be boolean');
+      return store.endpoints().filter(e => e.joined || request.include_left).map(publicEndpoint);
+    case 'candidates': return store.candidates();
+    case 'messages': return store.changes(request.after_seq, request.limit, request.conversation);
+    default: throw new APIError('UNKNOWN_METHOD', 'unknown owner-control method');
+  }
+}
+
+/** Durable replay, bounded batches and bounded transport memory; never queues events per client. */
+export class Subscriptions {
+  private clients = new Map<Socket, number>();
+  private timer: NodeJS.Timeout;
+  constructor(readonly store: Store) {
+    this.timer = setInterval(() => this.pump(), 50); this.timer.unref();
+  }
+  subscribe(request: any, conn: Socket) {
+    const after = integer(request.after_seq, 0, 'after_seq');
+    conn.setTimeout(0);
+    this.clients.set(conn, after);
+    conn.once('close', () => this.clients.delete(conn));
+    conn.once('end', () => { this.clients.delete(conn); conn.end(); });
+    this.pump();
+  }
+  private resync(conn: Socket, reason: string) {
+    this.clients.delete(conn);
+    conn.end(JSON.stringify({ type: 'resync', seq: this.store.seq(), data: { reason } }) + '\n');
+    // Even the resync cannot be guaranteed received by a peer that never reads.
+    const timer = setTimeout(() => conn.destroy(), 1000); timer.unref(); conn.once('close', () => clearTimeout(timer));
+  }
+  private pump() {
+    const high = this.store.seq(); const floor = this.store.eventFloor();
+    for (const [conn, after] of this.clients) {
+      if (after > high || (floor > 0 && after < floor - 1)) { this.resync(conn, 'cursor outside retained history; refresh endpoints and messages'); continue; }
+      for (const event of this.store.events(after)) {
+        if (conn.writableLength > 128 * 1024 || !conn.write(JSON.stringify(event) + '\n')) {
+          this.resync(conn, 'slow subscriber; refresh endpoints and messages'); break;
+        }
+        this.clients.set(conn, event.seq);
+      }
+    }
+  }
+  close() {
+    clearInterval(this.timer);
+    for (const conn of this.clients.keys()) conn.destroy();
+    this.clients.clear();
+  }
+}

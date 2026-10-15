@@ -1,24 +1,31 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { APIError, integer } from './errors.js';
+
+export type Candidate = { harness: Harness; pid: number | null; cwd: string; native?: string; code: string; reason: string; since: number };
+export type Event = { seq: number; type: string; data: any };
 
 export type Harness = 'claude' | 'pi' | 'codex' | 'grok' | 'service';
 export type Endpoint = {
   id: string; native: string; harness: Harness; generation: number; name: string;
   cwd: string; joined: boolean; seen: number; binding: string;
+  left_at?: number | null; activity?: 'idle' | 'busy' | 'unknown'; pid?: number | null;
 };
 export type Message = {
   id: string; conversation_id: string; in_reply_to: string | null;
   kind: 'notification' | 'request'; from_id: string; from_gen: number;
   to_id: string; to_gen: number; body: string; hop: number; created: number;
-  expires_at: number; state: 'queued' | 'delivered' | 'failed' | 'unknown';
+  expires_at: number; state: 'queued' | 'delivered' | 'failed' | 'unknown' | 'resolved';
   reason: string | null; turn_id: string | null;
   request_state: 'open' | 'answered' | 'unanswered' | null;
+  updated_seq?: number; resent_from?: string | null;
 };
 export const uid = (prefix: string) => `${prefix}_${randomUUID()}`;
 
 /** Only the daemon opens this database. Every acceptance and reply closure is atomic. */
 export class Store {
   readonly db: DatabaseSync;
+  private diagnostics = new Map<string, Candidate[]>();
   constructor(file: string) {
     this.db = new DatabaseSync(file);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
@@ -45,6 +52,39 @@ export class Store {
         id TEXT PRIMARY KEY, message_id TEXT NOT NULL, reason TEXT NOT NULL,
         sent INTEGER NOT NULL DEFAULT 0, UNIQUE(message_id,reason));
     `);
+    // Additive, restart-safe migration of pre-owner-API mailboxes.
+    const add = (table: string, column: string, declaration: string) => {
+      if (!(this.db.prepare(`PRAGMA table_info(${table})`).all() as any[]).some(c => c.name === column))
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+    };
+    add('endpoints', 'left_at', 'INTEGER'); add('endpoints', 'activity', "TEXT NOT NULL DEFAULT 'unknown'"); add('endpoints', 'pid', 'INTEGER');
+    add('messages', 'updated_seq', 'INTEGER NOT NULL DEFAULT 0'); add('messages', 'resent_from', 'TEXT');
+    this.db.exec(`CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS message_changes ON messages(updated_seq);
+      CREATE TABLE IF NOT EXISTS owner_actions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, action TEXT NOT NULL,
+        created INTEGER NOT NULL, new_message_id TEXT, previous_state TEXT NOT NULL, confirm_duplicate INTEGER NOT NULL);`);
+    // SQL triggers cover all mutation paths, including recovery and adapter-owned writes.
+    const json = (table: string, prefix: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as any[])
+      .map(c => `'${c.name}',${prefix}.${c.name}`).join(',');
+    for (const op of ['INSERT', 'UPDATE'] as const) {
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_message_${op} AFTER ${op === 'UPDATE' ? 'UPDATE OF state,reason,turn_id,request_state' : op} ON messages
+        ${op === 'UPDATE' ? 'WHEN OLD.state IS NOT NEW.state OR OLD.reason IS NOT NEW.reason OR OLD.turn_id IS NOT NEW.turn_id OR OLD.request_state IS NOT NEW.request_state' : ''}
+        BEGIN
+          INSERT INTO events(type,data) VALUES('message.${op === 'INSERT' ? 'created' : 'changed'}','{}');
+          UPDATE messages SET updated_seq=last_insert_rowid() WHERE id=NEW.id;
+          UPDATE events SET data=(SELECT json_object(${json('messages', 'm')}) FROM messages m WHERE m.id=NEW.id) WHERE seq=last_insert_rowid();
+        END;`);
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_endpoint_${op} AFTER ${op} ON endpoints
+        ${op === 'UPDATE' ? 'WHEN OLD.joined IS NOT NEW.joined OR OLD.generation IS NOT NEW.generation OR OLD.name IS NOT NEW.name OR OLD.cwd IS NOT NEW.cwd OR OLD.activity IS NOT NEW.activity OR OLD.pid IS NOT NEW.pid' : ''}
+        BEGIN INSERT INTO events(type,data) VALUES(${op === 'INSERT' ? "'endpoint.joined'" : "CASE WHEN OLD.joined=0 AND NEW.joined=1 THEN 'endpoint.joined' WHEN OLD.joined=1 AND NEW.joined=0 THEN 'endpoint.left' ELSE 'endpoint.changed' END"},json_object(${json('endpoints', 'NEW')})); END;`);
+      for (const [table, type] of [['attempts', 'attempt'], ['notices', 'notice'], ['settings', 'paused']]) {
+        this.db.exec(`CREATE TRIGGER IF NOT EXISTS owner_${table}_${op} AFTER ${op} ON ${table}
+          ${table === 'settings' ? "WHEN NEW.key='paused'" : ''}
+          BEGIN INSERT INTO events(type,data) VALUES('${type}',json_object(${json(table, 'NEW')})); END;`);
+      }
+    }
+    this.db.exec(`INSERT INTO events(type,data) SELECT 'message.created',json_object(${json('messages', 'm')}) FROM messages m WHERE updated_seq=0;
+      UPDATE messages SET updated_seq=(SELECT seq FROM events WHERE json_extract(data,'$.id')=messages.id AND type='message.created' ORDER BY seq DESC LIMIT 1) WHERE updated_seq=0;`);
     // A pending attempt is not proof of a safe-to-retry queue entry.
     this.db.exec(`UPDATE messages SET state='unknown', reason='daemon restarted during submission'
       WHERE id IN (SELECT message_id FROM attempts WHERE outcome='pending');
@@ -63,21 +103,26 @@ export class Store {
   }
   endpoint(id: string): Endpoint {
     const e = this.endpoints().find(e => e.id === id);
-    if (!e) throw new Error('unknown endpoint');
+    if (!e) throw new APIError('UNKNOWN_ENDPOINT', 'unknown endpoint');
     return e;
   }
   join(input: Omit<Endpoint, 'id' | 'generation' | 'joined'>): Endpoint {
     const old = this.endpoints().find(e => e.harness === input.harness && e.native === input.native);
     const nativePeer = input.harness === 'claude' || input.harness === 'pi';
     const generation = old ? old.generation + (old.binding !== input.binding || (!old.joined && !nativePeer) ? 1 : 0) : 1;
-    const row = { ...input, id: old?.id ?? uid('ep'), generation, joined: true };
-    this.db.prepare(`INSERT INTO endpoints VALUES (?,?,?,?,?,?,?,?,?)
+    const row = { ...input, id: old?.id ?? uid('ep'), generation, joined: true, left_at: null,
+      activity: input.activity ?? 'unknown', pid: input.pid ?? null };
+    this.db.prepare(`INSERT INTO endpoints(id,native,harness,generation,name,cwd,joined,seen,binding,left_at,activity,pid) VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?)
       ON CONFLICT(harness,native) DO UPDATE SET generation=excluded.generation,
-      name=excluded.name,cwd=excluded.cwd,joined=1,seen=excluded.seen,binding=excluded.binding`)
-      .run(row.id, row.native, row.harness, generation, row.name, row.cwd, 1, row.seen, row.binding);
+      name=excluded.name,cwd=excluded.cwd,joined=1,seen=excluded.seen,binding=excluded.binding,
+      left_at=NULL,activity=excluded.activity,pid=excluded.pid`)
+      .run(row.id, row.native, row.harness, generation, row.name, row.cwd, 1, row.seen, row.binding, row.activity, row.pid);
     return row;
   }
-  leave(id: string) { this.db.prepare('UPDATE endpoints SET joined=0 WHERE id=?').run(id); }
+  leave(id: string) { this.db.prepare("UPDATE endpoints SET joined=0,left_at=?,activity='unknown' WHERE id=? AND joined=1").run(Date.now(), id); }
+  activity(id: string, activity: Endpoint['activity']) {
+    this.db.prepare('UPDATE endpoints SET activity=? WHERE id=? AND joined=1').run(activity ?? 'unknown', id);
+  }
   resolve(value: string): Endpoint {
     const peers = this.endpoints().filter(e => e.joined);
     let hits = peers.filter(e => e.id === value);
@@ -88,15 +133,16 @@ export class Store {
   }
   message(id: string): Message {
     const m = this.db.prepare('SELECT * FROM messages WHERE id=?').get(id) as Message | undefined;
-    if (!m) throw new Error('unknown message');
+    if (!m) throw new APIError('UNKNOWN_MESSAGE', 'unknown message');
     return m;
   }
   messages(): Message[] { return this.db.prepare('SELECT * FROM messages ORDER BY created,rowid').all() as Message[]; }
   insert(m: Message) {
-    this.db.prepare('INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
+    this.db.prepare(`INSERT INTO messages(id,conversation_id,in_reply_to,kind,from_id,from_gen,to_id,to_gen,body,hop,created,expires_at,state,reason,turn_id,request_state,resent_from)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       m.id, m.conversation_id, m.in_reply_to, m.kind, m.from_id, m.from_gen,
       m.to_id, m.to_gen, m.body, m.hop, m.created, m.expires_at, m.state,
-      m.reason, m.turn_id, m.request_state
+      m.reason, m.turn_id, m.request_state, m.resent_from ?? null
     );
   }
   patch(id: string, changes: Partial<Pick<Message, 'state' | 'reason' | 'turn_id' | 'request_state'>>) {
@@ -125,6 +171,27 @@ export class Store {
   }
   notice(message: Message, reason: string) {
     this.db.prepare('INSERT OR IGNORE INTO notices(id,message_id,reason) VALUES (?,?,?)').run(uid('notice'), message.id, reason);
+  }
+  seq(): number { return Number(this.db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM events').get()!.seq); }
+  changes(after: unknown, limit: unknown, conversation?: unknown) {
+    const cursor = integer(after, 0, 'after_seq'); const size = integer(limit, 100, 'limit', 1, 1000);
+    if (conversation !== undefined && typeof conversation !== 'string') throw new APIError('INVALID_ARGUMENT', 'conversation must be a string');
+    if (cursor > this.seq()) throw new APIError('INVALID_CURSOR', 'cursor is ahead of this mailbox; take a new snapshot');
+    const rows = this.db.prepare(`SELECT * FROM messages WHERE updated_seq>? ${conversation === undefined ? '' : 'AND conversation_id=?'} ORDER BY updated_seq LIMIT ?`)
+      .all(...(conversation === undefined ? [cursor, size + 1] : [cursor, conversation, size + 1])) as Message[];
+    const more = rows.length > size; const messages = rows.slice(0, size);
+    return { messages, seq: more ? messages.at(-1)!.updated_seq! : this.seq(), more };
+  }
+  events(after: number, limit = 256): Event[] {
+    return (this.db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?').all(after, limit) as any[])
+      .map(e => ({ seq: e.seq, type: e.type, data: JSON.parse(e.data) }));
+  }
+  eventFloor(): number { return Number(this.db.prepare('SELECT COALESCE(MIN(seq),0) AS seq FROM events').get()!.seq); }
+  pruneEvents() { this.db.prepare('DELETE FROM events WHERE seq <= ?').run(this.seq() - 10_000); }
+  candidates() { return [...this.diagnostics.values()].flat(); }
+  candidatesFrom(source: string, rows: Omit<Candidate, 'since'>[]) {
+    const prior = this.diagnostics.get(source) ?? [];
+    this.diagnostics.set(source, rows.slice(0, 1000).map(row => ({ ...row, since: prior.find(p => p.harness === row.harness && p.pid === row.pid && p.native === row.native && p.code === row.code)?.since ?? Date.now() })));
   }
   paused() { return this.db.prepare("SELECT value FROM settings WHERE key='paused'").get()?.value === 'true'; }
   pause(value: boolean) {

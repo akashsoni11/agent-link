@@ -1,4 +1,5 @@
-import { connect, createServer, type Server } from 'node:net';
+import { connect, createServer, type Server, type Socket } from 'node:net';
+import { APIError, wireError } from './errors.js';
 import { chmod, lstat, mkdir, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -8,7 +9,8 @@ export async function privateDirectory(dir: string) {
   if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== process.getuid?.() || (s.mode & 0o077))
     throw new Error(`not a private owned directory: ${dir}`);
 }
-export async function listen(socket: string, handler: (request: any) => Promise<unknown>): Promise<Server> {
+export async function listen(socket: string, handler: (request: any) => Promise<unknown>,
+  stream?: (request: any, conn: Socket) => boolean): Promise<Server> {
   await privateDirectory(dirname(socket));
   // Never unlink an unknown socket (including another live daemon's).
   const exists = await lstat(socket).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
@@ -18,13 +20,22 @@ export async function listen(socket: string, handler: (request: any) => Promise<
     conn.setEncoding('utf8'); conn.setTimeout(10_000, () => conn.destroy());
     conn.on('error', () => {});
     conn.on('data', chunk => {
+      if (served) return;
       buf += chunk;
       if (Buffer.byteLength(buf) > 128 * 1024) { conn.destroy(); return; }
       if (!buf.includes('\n') || served) return;
       served = true;
       void (async () => {
-        try { const result = await handler(JSON.parse(buf.slice(0, buf.indexOf('\n')))); conn.end(JSON.stringify({ result }) + '\n'); }
-        catch (error) { conn.end(JSON.stringify({ error: String(error) }) + '\n'); }
+        try {
+          let request;
+          try { request = JSON.parse(buf.slice(0, buf.indexOf('\n'))); }
+          catch { throw new APIError('INVALID_JSON', 'request must be a JSON object followed by a newline'); }
+          if (!request || typeof request !== 'object' || Array.isArray(request) || typeof request.method !== 'string')
+            throw new APIError('INVALID_ARGUMENT', 'request.method must be a string');
+          if (stream?.(request, conn)) return;
+          const result = await handler(request); conn.end(JSON.stringify({ result }) + '\n');
+        }
+        catch (error) { conn.end(JSON.stringify({ error: wireError(error) }) + '\n'); }
       })();
     });
     conn.on('end', () => { if (!served) conn.end(); });
@@ -50,7 +61,10 @@ export function call(socket: string, request: unknown, timeout = 5000): Promise<
       if (!buf.includes('\n')) return;
       try {
         const response = JSON.parse(buf.slice(0, buf.indexOf('\n')));
-        if (response.error) reject(new Error(response.error)); else resolve(response.result);
+        if (response.error) {
+          const e = response.error;
+          reject(Object.assign(new Error(typeof e === 'string' ? e : e.message), { code: typeof e === 'string' ? undefined : e.code }));
+        } else resolve(response.result);
       } catch (error) { reject(error); }
       conn.destroy();
     });
