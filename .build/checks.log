@@ -125,3 +125,12 @@
 2026-10-15T15:45:26Z	build	0	1	npm run build
 2026-10-15T15:45:27Z	ex1	0	0	node --test --test-name-pattern=inspection test/owner-api.test.mjs
 2026-10-15T15:45:27Z	ex2	0	0	node --test --test-name-pattern=cursor test/owner-api.test.mjs
+2026-10-15T15:51:23Z	build	0	1	npm run build
+2026-10-15T15:51:24Z	ex5	0	0	node --test --test-name-pattern=diagnostics test/owner-api.test.mjs
+2026-10-15T15:51:24Z	ex3	0	11	node --test --test-name-pattern=subscription test/owner-api.test.mjs
+2026-10-15T15:51:35Z	ex4	0	0	node --test --test-name-pattern=resolution test/owner-api.test.mjs
+2026-10-15T15:51:43Z	tests	0	12	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-15T15:52:55Z	native-diagnostics	1	4	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/codex-proxy.test.mjs test/grok.test.mjs
+2026-10-15T15:53:10Z	pid-diagnostic	0	1	node --input-type=module -e import\{createServer\,connect\}from\"node:net\"\;import\{execFileSync\}from\"node:child_process\"\;import\{peerPid\}from\"./dist/peer-pid.js\"\;import\{rm\}from\"node:fs/promises\"\;const\ path=process.cwd\(\)+\"/.build/runtime/pid-probe.sock\"\;const\ s=createServer\(async\ c=\>\{console.log\(\"fd\"\,c._handle.fd\)\;console.log\(execFileSync\(\"lsof\"\,\[\"-U\"\,\"-n\"\,\"-P\"\,\"-a\"\,\"-p\"\,String\(process.pid\)\,\"-d\"\,String\(c._handle.fd\)\,\"-F\"\,\"pfdn\"\]\,\{encoding:\"utf8\"\}\)\)\;console.log\(execFileSync\(\"lsof\"\,\[\"-U\"\,\"-n\"\,\"-P\"\,\"-a\"\,\"-p\"\,String\(process.pid\)\,\"-F\"\,\"pfdn\"\]\,\{encoding:\"utf8\"\}\)\)\;console.log\(\"pid\"\,await\ peerPid\(c\)\)\;c.destroy\(\)\;s.close\(\)\;\}\)\;s.listen\(path\,\(\)=\>connect\(path\).on\(\"error\"\,console.error\)\)\;await\ new\ Promise\(r=\>s.on\(\"close\"\,r\)\)\;await\ rm\(path\,\{force:true\}\)\;
+2026-10-15T15:53:31Z	build	0	0	npm run build
+2026-10-15T15:53:31Z	native-diagnostics	0	4	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/codex-proxy.test.mjs test/grok.test.mjs

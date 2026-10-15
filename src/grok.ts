@@ -3,7 +3,7 @@ import { readFile, lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { Store, type Endpoint, type Message } from './store.js';
+import { Store, type Endpoint, type Message, type Candidate } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
 import { RPC, NativeError } from './rpc.js';
 
@@ -39,6 +39,7 @@ class Leader {
   rpc?: RPC;
   connecting?: Promise<RPC | undefined>;
   version?: string;
+  refusal?: { code: string; reason: string };
   loaded = new Map<string, Loaded>();
   constructor(readonly socket: string) {}
 }
@@ -74,6 +75,7 @@ async function processFacts(pid: number): Promise<{ start: number; command: stri
   return Number.isFinite(start) ? { start: Math.floor(start / 1000), command: line.slice(24).trim() } : undefined;
 }
 const isGrok = (command: string) => /(^|\/)grok[\w.-]*(\s|$)/.test(command);
+const nativeActivity = (value?: string): Endpoint['activity'] => value === 'idle' ? 'idle' : ['working', 'busy', 'active'].includes(value ?? '') ? 'busy' : 'unknown';
 /** Unix sockets per pid from lsof: own address and either a bound path or `->peer`. */
 async function unixSockets(pids: number[]): Promise<Map<number, UnixSocket[]>> {
   const out = new Map<number, UnixSocket[]>();
@@ -127,18 +129,22 @@ export class Grok implements Adapter {
 
   async refresh() {
     const joined = new Set<string>();
+    const rejected: Omit<Candidate, 'since'>[] = [];
     for (const live of await this.discover()) {
+      const refuse = (code: string, reason: string) => rejected.push({ harness: 'grok', pid: live.tui, cwd: live.cwd, native: live.session, code, reason });
       let loaded: Loaded;
       try { loaded = await this.load(live); }
-      catch (error) { this.diagnostic(`Grok session ${live.session} not joined: load failed: ${String(error)}`); continue; }
+      catch (error) { this.diagnostic(`Grok session ${live.session} not joined: load failed: ${String(error)}`); refuse('LOAD_FAILED', 'native conversation could not be loaded'); continue; }
       // A conversation with no turn yet is not on screen (the TUI shows its home view): not a visible recipient.
-      if (loaded.history < 1) continue;
+      if (loaded.history < 1) { refuse('HOME_SCREEN', 'Grok home screen has no conversation turn yet'); continue; }
       const old = this.store.endpoints().find(e => e.harness === 'grok' && e.native === live.session);
       const e = this.store.join({ native: live.session, harness: 'grok', name: `grok-${live.session.slice(-8)}`, cwd: live.cwd,
-        binding: live.binding, seen: live.activity === 'idle' && old?.joined && old.binding === live.binding ? old.seen : Date.now() });
+        binding: live.binding, seen: live.activity === 'idle' && old?.joined && old.binding === live.binding ? old.seen : Date.now(),
+        pid: live.tui, activity: nativeActivity(live.activity) });
       joined.add(e.id);
     }
     for (const e of this.store.endpoints()) if (e.harness === 'grok' && e.joined && !joined.has(e.id)) this.store.leave(e.id);
+    this.store.candidatesFrom('grok-load', rejected);
     this.flush();
   }
 
@@ -146,40 +152,53 @@ export class Grok implements Adapter {
    * a socket connection from that TUI to exactly one configured leader, and leader residency. */
   private async discover(): Promise<Live[]> {
     const rows = await this.readRegistry();
+    const rejected: Omit<Candidate, 'since'>[] = [];
+    const refuse = (r: Registered, code: string, reason: string) => rejected.push({ harness: 'grok', pid: r.pid, cwd: r.cwd, native: r.session_id, code, reason });
     const perPid = new Map<number, number>(); const perSession = new Map<string, number>();
     for (const r of rows) { perPid.set(r.pid, (perPid.get(r.pid) ?? 0) + 1); perSession.set(r.session_id, (perSession.get(r.session_id) ?? 0) + 1); }
     const leaders: { leader: Leader; pid: number; roster: Map<string, Roster> }[] = [];
+    const unavailable: { leader: Leader; pid: number }[] = [];
     for (const leader of this.leaders.values()) {
       try {
         const pid = Number((await readFile(leader.socket.replace(/\.sock$/, '') + '.lock', 'utf8')).trim());
         const facts = await processFacts(pid);
-        if (!facts || !isGrok(facts.command)) continue;
+        if (!facts || !isGrok(facts.command)) { leader.refusal = { code: 'LEADER_UNAVAILABLE', reason: 'configured leader PID is not a live Grok process' }; continue; }
+        unavailable.push({ leader, pid });
         const rpc = await this.connect(leader);
         if (!rpc) continue;
         const result = await rpc.call('_x.ai/sessions/list', {}, 5000);
         const sessions = result?.result?.sessions;
         if (!Array.isArray(sessions)) throw new Error('unexpected roster shape');
+        leader.refusal = undefined;
         leaders.push({ leader, pid, roster: new Map(sessions.filter((s: any) => typeof s?.sessionId === 'string').map((s: any) => [s.sessionId, s])) });
       } catch (error) {
+        leader.refusal ??= { code: 'LEADER_UNAVAILABLE', reason: 'configured native leader is unavailable or failed its handshake' };
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.diagnostic(`Grok leader ${leader.socket} skipped: ${String(error)}`);
       }
     }
-    const sockets = await unixSockets([...rows.map(r => r.pid), ...leaders.map(l => l.pid)]);
+    const sockets = await unixSockets([...rows.map(r => r.pid), ...unavailable.map(l => l.pid)]);
     const live: Live[] = [];
     for (const r of rows) {
-      if (perPid.get(r.pid) !== 1 || perSession.get(r.session_id) !== 1) continue; // which tab is on screen is unknowable
+      if (perPid.get(r.pid) !== 1 || perSession.get(r.session_id) !== 1) { refuse(r, 'AMBIGUOUS_TUI', 'multiple registry sessions share a TUI or a session has multiple windows'); continue; }
       const facts = await processFacts(r.pid);
-      if (!facts || !isGrok(facts.command) || Math.abs(facts.start - Math.floor(r.pid_start / 1e6)) > 1) continue;
+      if (!facts || !isGrok(facts.command)) { refuse(r, 'PROCESS_GONE', 'registry PID is not a live Grok TUI'); continue; }
+      if (Math.abs(facts.start - Math.floor(r.pid_start / 1e6)) > 1) { refuse(r, 'START_TIME_MISMATCH', 'Grok TUI start time does not match the registry'); continue; }
       const homes = leaders.filter(l => l.roster.get(r.session_id)?.resident === true && this.connected(sockets, r.pid, l.pid, l.leader.socket));
-      if (homes.length !== 1) continue;
+      if (homes.length !== 1) {
+        const linked = unavailable.filter(l => this.connected(sockets, r.pid, l.pid, l.leader.socket));
+        const refusal = linked.length === 1 ? linked[0].leader.refusal : undefined;
+        refuse(r, refusal?.code ?? 'NO_UNIQUE_LEADER', refusal?.reason ?? 'TUI is not resident on exactly one connected configured leader (wrong leader, closed or nonresident)'); continue;
+      }
       const home = homes[0];
       const entry = home.roster.get(r.session_id)!;
-      if (entry.cwd && resolve(entry.cwd) !== resolve(r.cwd)) continue;
+      if (entry.cwd && resolve(entry.cwd) !== resolve(r.cwd)) { refuse(r, 'CWD_MISMATCH', 'leader and TUI registry disagree about the working directory'); continue; }
       live.push({ session: r.session_id, socket: home.leader.socket, leaderPid: home.pid, tui: r.pid, cwd: r.cwd,
         // The leader pid is verified above but not bound: a new `--leader` TUI can replace the leader process
         // while every conversation stays in the same window.
         activity: entry.activity ?? 'unknown', binding: `${home.leader.socket}|tui:${r.pid}:${r.pid_start}` });
     }
+    this.store.candidatesFrom('grok-discovery', rejected);
+    this.store.candidatesFrom('grok-leaders', [...this.leaders.values()].filter(l => l.refusal).map(l => ({ harness: 'grok', pid: null, cwd: dirname(l.socket), ...l.refusal! })));
     return live;
   }
   private connected(sockets: Map<number, UnixSocket[]>, tui: number, leader: number, path: string) {
@@ -192,10 +211,14 @@ export class Grok implements Adapter {
       if (!s.isFile() || s.uid !== process.getuid?.() || (s.mode & 0o022)) throw new Error('registry is not a private file owned by this user');
       const rows = JSON.parse(await readFile(this.registry, 'utf8'));
       if (!Array.isArray(rows)) throw new Error('registry is not a list');
+      this.store.candidatesFrom('grok-registry', []);
       return rows.filter((r: any) => typeof r?.session_id === 'string' && /^[0-9a-f-]{36}$/i.test(r.session_id) &&
         Number.isSafeInteger(r.pid) && r.pid > 0 && Number.isFinite(r.pid_start) && typeof r.cwd === 'string');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.diagnostic(`Grok registry unusable; no Grok session joins: ${String(error)}`);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.diagnostic(`Grok registry unusable; no Grok session joins: ${String(error)}`);
+        this.store.candidatesFrom('grok-registry', [{ harness: 'grok', pid: null, cwd: dirname(this.registry), code: 'INVALID_REGISTRY', reason: 'native registry is invalid or not safely owned by this user' }]);
+      } else this.store.candidatesFrom('grok-registry', []);
       return [];
     }
   }
@@ -205,7 +228,10 @@ export class Grok implements Adapter {
     if (this.closed) return Promise.resolve(undefined);
     return leader.connecting ??= (async () => {
       const rpc = RPC.stdio(this.binary, ['agent', '--leader', 'stdio', '--leader-socket', leader.socket], dirname(leader.socket));
-      rpc.on('diagnostic', () => {});
+      leader.refusal = undefined;
+      rpc.on('diagnostic', text => {
+        if (/sandbox.*profile|profile.*sandbox/i.test(String(text))) leader.refusal = { code: 'SANDBOX_PROFILE', reason: 'native Grok leader rejected a sandbox profile; agent-link does not change permissions' };
+      });
       rpc.on('native', m => this.native(leader, rpc, m));
       rpc.on('lost', () => this.lost(leader, rpc));
       try {
@@ -215,7 +241,7 @@ export class Grok implements Adapter {
         const version = String(init?._meta?.agentVersion ?? 'unknown');
         if (!VALIDATED_GROK.test(version)) {
           if (!this.versions.has(version)) this.diagnostic(`Grok ${version} not validated; native joining refused`);
-          this.versions.add(version); rpc.close(); return undefined;
+          this.versions.add(version); leader.refusal = { code: 'UNTESTED_VERSION', reason: `Grok ${version} is outside the tested 1.0.52 version` }; rpc.close(); return undefined;
         }
         leader.version = version; leader.rpc = rpc;
         return rpc;
@@ -264,6 +290,12 @@ export class Grok implements Adapter {
 
   private native(leader: Leader, rpc: RPC, m: any) {
     const p = m.params ?? {};
+    if (m.method === '_x.ai/sessions/changed') {
+      for (const row of p.upserted ?? []) {
+        const e = this.store.endpoints().find(e => e.harness === 'grok' && e.joined && e.native === row.sessionId);
+        if (e && e.binding.startsWith(`${leader.socket}|`)) this.store.activity(e.id, nativeActivity(row.activity));
+      }
+    }
     if (m.id !== undefined) {
       // Agent-to-client request. Approvals belong to the human in the TUI: refuse visibly, never consent.
       const t = typeof p.sessionId === 'string' ? this.turns.get(p.sessionId) : undefined;
@@ -342,6 +374,7 @@ export class Grok implements Adapter {
   async probe(endpoint: Endpoint): Promise<'idle' | 'busy' | 'gone'> {
     const live = (await this.discover()).find(l => l.session === endpoint.native);
     if (!live || live.binding !== endpoint.binding) return 'gone';
+    this.store.activity(endpoint.id, nativeActivity(live.activity));
     const prior = this.turns.get(endpoint.native);
     if (prior && !prior.complete && Date.now() - prior.last < this.stallMs) return 'busy';
     return live.activity === 'idle' ? 'idle' : 'busy';

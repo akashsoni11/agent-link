@@ -43,10 +43,13 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
   await until(() => received.find(m => m.id === 1));
   client.send(JSON.stringify({ id: 2, method: 'thread/start', params: {} }));
   const target = await until(() => store.endpoints().find(e => e.native === 'thread-one' && e.joined));
+  if (process.platform === 'darwin') await until(() => store.endpoint(target.id).pid === process.pid);
+  assert.equal(store.endpoint(target.id).activity, 'unknown', 'no native activity supplied yet');
   const sender = store.join({ native: 'other', name: 'other', harness: 'codex', cwd: dir, binding: 'other', seen: Date.now() });
   const request = router.send(sender.id, 'req', { to: target.id, kind: 'request', body: 'review' });
   busy = true; await router.tick(); assert.equal(store.message(request.id).state, 'queued'); assert.equal(submitted, undefined);
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM attempts').get().n, 0, 'busy liveness probes are not submission attempts');
+  assert.equal(store.endpoint(target.id).activity, 'busy');
   busy = false; await router.tick(); assert.equal(store.message(request.id).state, 'delivered');
   assert.deepEqual(Object.keys(submitted.params).sort(), ['input', 'threadId']);
   assert.equal(submitted.params.threadId, 'thread-one');
@@ -66,6 +69,9 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
   await until(() => received.find(m => m.id === 4));
   assert.equal(store.endpoint(target.id).joined, false, 'switching to an unsupported native thread must unbind the old visible target');
   assert.equal(store.endpoints().some(e => e.native === nextThread && e.joined), false);
-  client.close(); await until(() => !store.endpoint(target.id).joined);
+  assert.ok(store.candidates().some(c => c.native === nextThread && c.code === 'UNTESTED_VERSION'));
+  assert.ok(store.endpoint(target.id).left_at > 0);
+  client.close(); await until(() => proxy.tunnels.size === 0);
+  assert.deepEqual(store.candidates(), []);
   assert.equal(store.endpoint(sender.id).joined, true);
 });

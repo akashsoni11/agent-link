@@ -98,6 +98,13 @@ test('membership: only one exactly linked live window per session, with a visibl
   const e = f.store.endpoints().find(e => e.native === live.session);
   assert.equal(e.binding, `${one.sock}|tui:${live.pid}:${live.start}`);
   assert.ok(f.diagnostics.some(d => /9\.9\.9 not validated/.test(d)));
+  const candidates = f.store.candidates();
+  for (const [w, code] of [[reused, 'START_TIME_MISMATCH'], [saved, 'NO_UNIQUE_LEADER'], [fresh, 'HOME_SCREEN'],
+    [tabs, 'AMBIGUOUS_TUI'], [unvalidated, 'UNTESTED_VERSION']]) {
+    assert.ok(candidates.some(c => c.native === w.session && c.code === code && c.pid === w.pid), `${w.session} diagnostic: ${code}`);
+  }
+  assert.ok(candidates.some(c => c.native === misplaced && c.code === 'NO_UNIQUE_LEADER'));
+  assert.equal(e.pid, live.pid); assert.equal(e.activity, 'idle');
   assert.ok(!one.events.some(x => x.event === 'load' && [reused, saved].some(w => w.session === x.params.sessionId)), 'unproven sessions are never loaded');
   assert.ok(!future.events.some(x => x.event === 'load'), unvalidated.session);
 
@@ -142,6 +149,7 @@ test('delivery: exact prompt id, clean answers only, busy, refusal of native req
 
   await one.control({ op: 'activity', id: w.session, activity: 'working' });
   assert.equal(await g.probe(target), 'busy');
+  assert.equal(f.store.endpoint(target.id).activity, 'busy');
   const waiting = ask(); await f.router.tick();
   assert.equal(f.store.message(waiting.id).state, 'queued');
   assert.equal(promptIds().length, 0, 'nothing submitted while busy');

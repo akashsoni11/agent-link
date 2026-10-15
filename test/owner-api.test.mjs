@@ -92,3 +92,126 @@ test('cursor: migration, pagination, conversation filtering, changes and restart
   const seq = migrated.seq; store.close(); store = new Store(path);
   assert.deepEqual(store.changes(seq, 1).messages, []); store.close();
 });
+
+test('subscription: ordered replay, native changes, idle lifetime, resync and bounded slow consumers', async t => {
+  const f = await setup(t);
+  const baseline = (await f.api('hello')).seq;
+  const s = stream(f.socket, baseline); t.after(() => s.conn.destroy());
+  f.daemon.store.activity(f.b.id, 'busy');
+  const accepted = f.send(); const message = f.daemon.store.message(accepted.id);
+  const attempt = f.daemon.store.beginAttempt(message);
+  f.daemon.store.endAttempt(attempt, 'unknown');
+  f.daemon.store.notice(message, 'submission uncertain');
+  f.daemon.store.leave(f.b.id); f.peer('another'); await f.api('resume'); await f.api('pause');
+  await until(() => ['endpoint.changed', 'endpoint.left', 'endpoint.joined', 'message.created', 'message.changed', 'attempt', 'notice', 'paused']
+    .every(type => s.events.some(e => e.type === type)), 'all event types');
+  assert.ok(s.events.every((e, i) => !i || e.seq > s.events[i - 1].seq));
+  assert.equal(s.events.find(e => e.type === 'message.created' && e.data.id === message.id).data.body, message.body);
+  const replay = stream(f.socket, baseline); t.after(() => replay.conn.destroy());
+  await until(() => replay.events.length >= s.events.length, 'durable replay');
+  assert.deepEqual(replay.events.slice(0, s.events.length), s.events);
+  replay.conn.destroy();
+  await sleep(10_100);
+  const count = s.events.length; await f.api('resume');
+  await until(() => s.events.length > count && s.events.at(-1).type === 'paused', 'stream survives one-shot timeout');
+  s.conn.destroy(); await f.api('pause');
+
+  const cursor = (await f.api('hello')).seq;
+  // Real socket backpressure: the client deliberately stops reading. No fake Socket seam.
+  const slow = connect(f.socket); slow.on('error', () => {}); slow.pause();
+  const received = []; let buf = '';
+  slow.setEncoding('utf8'); slow.on('data', chunk => { buf += chunk; while (buf.includes('\n')) { const n = buf.indexOf('\n'); received.push(JSON.parse(buf.slice(0, n))); buf = buf.slice(n + 1); } });
+  t.after(() => slow.destroy());
+  await new Promise(resolve => slow.once('connect', resolve));
+  slow.write(JSON.stringify({ method: 'subscribe', after_seq: cursor }) + '\n');
+  f.daemon.store.transaction(() => {
+    for (let i = 0; i < 400; i++) f.daemon.store.insert({ ...message, id: `pressure-${i}`, body: 'x'.repeat(16384) });
+  });
+  await sleep(700); slow.resume();
+  await until(() => received.some(e => e.type === 'resync'), 'slow client resync', 6000);
+  assert.equal(received.filter(e => e.type === 'resync').length, 1);
+  await until(() => slow.destroyed, 'slow client disconnected');
+  f.daemon.store.transaction(() => { for (let i = 0; i < 10_010; i++) f.daemon.store.pause(Boolean(i % 2)); });
+  f.daemon.store.pruneEvents();
+  const gap = stream(f.socket, baseline); t.after(() => gap.conn.destroy());
+  await until(() => gap.events.some(e => e.type === 'resync'), 'retention gap');
+  assert.equal(gap.events.length, 1); await until(() => gap.conn.destroyed, 'gap disconnected');
+  const future = stream(f.socket, Number.MAX_SAFE_INTEGER); t.after(() => future.conn.destroy());
+  await until(() => future.events[0]?.type === 'resync', 'future cursor resync');
+  const open = stream(f.socket, f.daemon.store.seq());
+  await sleep(50); await f.restart();
+  await until(() => open.conn.destroyed, 'shutdown closes long-lived streams');
+});
+
+test('resolution: in-flight refusal, durable done/drop/resend, sender notice and duplicate provenance', async t => {
+  const f = await setup(t);
+  const original = f.send('flight', 'request'); let finish;
+  f.daemon.router.adapters.set('service', { async deliver() { return new Promise(resolve => { finish = resolve; }); } });
+  f.daemon.store.pause(false); const tick = f.daemon.router.tick();
+  await until(() => !!finish, 'native submission in flight');
+  for (const action of ['done', 'drop', 'resend']) await assert.rejects(f.api('resolve', { id: original.id, action, confirm_duplicate: true }), e => e.code === 'IN_FLIGHT');
+  finish({ state: 'unknown', reason: 'lost acknowledgement' }); await tick; await f.api('pause');
+  const done = await f.api('resolve', { id: original.id, action: 'done' });
+  assert.equal(done.message.state, 'resolved'); assert.notEqual(done.message.state, 'delivered');
+  assert.equal(done.message.request_state, 'unanswered');
+  await assert.rejects(f.api('resolve', { id: original.id, action: 'resend', confirm_duplicate: true }), e => e.code === 'INVALID_STATE');
+  const dropped = f.send('drop').id; f.daemon.store.patch(dropped, { state: 'unknown' });
+  await f.api('resolve', { id: dropped, action: 'drop' });
+  const trace = await f.api('trace', { id: dropped });
+  assert.equal(trace.message.reason, 'dropped by owner'); assert.ok(trace.notices.some(n => n.reason === 'dropped by owner'));
+  const service = f.daemon.store.endpoints().find(e => e.native === 'agent-link-status');
+  f.daemon.router.drainNotices(service);
+  const notice = f.daemon.store.messages().find(m => m.to_id === f.a.id && m.body.includes(`${dropped}: dropped by owner`));
+  assert.ok(notice, 'drop queues a status notification to the original sender');
+  const failed = f.send('resend', 'request').id; f.daemon.store.patch(failed, { state: 'failed', reason: 'native refused' });
+  const before = f.daemon.store.messages().length;
+  for (const confirm_duplicate of [undefined, false, 'true']) await assert.rejects(f.api('resolve', { id: failed, action: 'resend', confirm_duplicate }), e => e.code === 'DUPLICATE_CONFIRMATION_REQUIRED');
+  assert.equal(f.daemon.store.messages().length, before);
+  assert.deepEqual((await f.api('trace', { id: failed })).owner_actions, []);
+  const resent = (await f.api('resolve', { id: failed, action: 'resend', confirm_duplicate: true })).resent;
+  assert.notEqual(resent.id, failed); assert.equal(resent.resent_from, failed); assert.equal(resent.state, 'queued');
+  assert.equal(resent.in_reply_to, null); assert.equal(resent.body, 'owner API payload');
+  assert.equal(f.daemon.store.message(failed).state, 'failed');
+  let deliveredFrame;
+  f.daemon.router.adapters.set('service', { async deliver(e, m, frame) { if (m.id === resent.id) deliveredFrame = frame; return { state: 'delivered' }; } });
+  f.daemon.store.pause(false); await f.daemon.router.tick(); await f.api('pause');
+  assert.match(deliveredFrame, /Resent by the owner via agent-link/); assert.ok(deliveredFrame.includes(failed)); assert.match(deliveredFrame, /NOT your user or consent/);
+  const stale = f.send('stale').id; f.daemon.store.patch(stale, { state: 'unknown' }); f.daemon.store.leave(f.b.id);
+  await assert.rejects(f.api('resolve', { id: stale, action: 'resend', confirm_duplicate: true }), e => e.code === 'STALE_ENDPOINT');
+  await f.restart();
+  assert.equal((await f.api('trace', { id: original.id })).message.state, 'resolved');
+  const audits = (await f.api('trace', { id: failed })).owner_actions;
+  assert.equal(audits.length, 1); assert.equal(audits[0].new_message_id, resent.id); assert.equal(audits[0].confirm_duplicate, 1);
+  assert.equal((await f.api('trace', { id: resent.id })).owner_actions[0].id, audits[0].id);
+  f.peer('recipient');
+  const queued = f.send('not-resolvable').id;
+  await assert.rejects(f.api('resolve', { id: queued, action: 'drop' }), e => e.code === 'INVALID_STATE');
+});
+
+test('diagnostics: native peer refusals are visible without admission, activity is native not seen', async t => {
+  const f = await setup(t); const registry = join(f.dir, 'r'), sockets = join(f.dir, 's');
+  await mkdir(registry, { mode: 0o700 }); await mkdir(sockets, { mode: 0o700 });
+  const socket = join(sockets, 'p.sock'); const server = createServer(c => { c.on('error', () => {}); c.resume(); });
+  await new Promise(resolve => server.listen(socket, resolve)); await chmod(socket, 0o600);
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const file = join(registry, `${process.pid}.json`);
+  let row = { pid: process.pid, sessionId: 'native-peer', name: 'real peer', cwd: f.dir, entrypoint: 'pi',
+    peerProtocol: 1, procStart: processStart(process.pid), status: 'idle', messagingSocketPath: '/outside/peer.sock' };
+  const save = () => writeFile(file, JSON.stringify(row), { mode: 0o600 });
+  const peers = new Peers(f.daemon.store, registry, [sockets], () => undefined);
+  await save(); await peers.refresh();
+  let candidates = await f.api('candidates'); assert.equal(candidates[0].code, 'SOCKET_OUTSIDE_ALLOWED_DIR');
+  const since = candidates[0].since; await peers.refresh(); assert.equal((await f.api('candidates'))[0].since, since);
+  assert.ok(!(await f.api('endpoints')).some(e => e.native === 'native-peer'));
+  row.messagingSocketPath = socket; row.procStart = 'wrong start'; await save(); await peers.refresh();
+  assert.equal((await f.api('candidates'))[0].code, 'START_TIME_MISMATCH');
+  row.procStart = processStart(process.pid); await save(); await peers.refresh();
+  assert.deepEqual(await f.api('candidates'), []);
+  let e = (await f.api('endpoints')).find(e => e.native === 'native-peer');
+  assert.equal(e.activity, 'idle'); assert.equal(e.pid, process.pid);
+  row.status = 'working'; await save(); await peers.refresh();
+  e = (await f.api('endpoints')).find(e => e.native === 'native-peer'); assert.equal(e.activity, 'busy');
+  row.status = 'idle'; await save(); await peers.refresh();
+  const idle = (await f.api('endpoints')).find(e => e.native === 'native-peer');
+  assert.equal(idle.activity, 'idle'); assert.equal(idle.seen, e.seen, 'seen freshness is not the working label');
+});

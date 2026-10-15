@@ -7,11 +7,14 @@ import { Store, type Endpoint, type Message } from './store.js';
 import { Router, type Adapter, type Delivery } from './router.js';
 import { privateDirectory, removeOwnedSocket } from './ipc.js';
 import { NativeError } from './rpc.js';
+import { peerPid } from './peer-pid.js';
 
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean };
 class Tunnel {
   current?: string;
+  pid: number | null = null;
+  readonly diagnosticKey = `codex:${randomUUID()}`;
   initialized = false;
   pending = new Map<string, Pending>();
   requests = new Map<string, string>();
@@ -33,7 +36,7 @@ class Tunnel {
     if (!this.alive) return;
     this.alive = false; this.owner.unbind(this);
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('TUI tunnel disconnected; native submission may be unknown')); }
-    this.pending.clear(); this.upstream.close(); this.downstream.close();
+    this.pending.clear(); this.owner.store.candidatesFrom(this.diagnosticKey, []); this.upstream.close(); this.downstream.close();
   }
   fromTUI(data: WebSocket.RawData, binary: boolean) {
     try {
@@ -92,6 +95,12 @@ export class Codex implements Adapter {
         if (socket.destroyed) { upstream.close(); return; }
         wss.handleUpgrade(request, socket, head, downstream => {
           const tunnel = new Tunnel(downstream, upstream, this); this.tunnels.add(tunnel);
+          void peerPid(request.socket).then(pid => {
+            tunnel.pid = pid;
+            if (!tunnel.alive || !tunnel.current) return;
+            const e = this.store.endpoints().find(e => e.joined && e.harness === 'codex' && e.native === tunnel.current);
+            if (e) this.store.db.prepare('UPDATE endpoints SET pid=? WHERE id=?').run(pid, e.id);
+          });
           downstream.on('message', (data, binary) => tunnel.fromTUI(data, binary));
           upstream.on('message', (data, binary) => tunnel.fromServer(data, binary));
           for (const ws of [upstream, downstream]) {
@@ -105,17 +114,24 @@ export class Codex implements Adapter {
     await chmod(this.socket, 0o600); this.inode = (await lstat(this.socket)).ino; this.server = server;
   }
   bind(t: Tunnel, thread: any) {
-    if (!t.initialized || !thread.id || thread.ephemeral || thread.threadSource === 'thread_title') return;
+    const refuse = (code: string, reason: string) => this.store.candidatesFrom(t.diagnosticKey, [{ harness: 'codex', pid: t.pid,
+      cwd: thread.cwd ?? '?', ...(typeof thread.id === 'string' ? { native: thread.id } : {}), code, reason }]);
+    if (!t.initialized || !thread.id || thread.ephemeral || thread.threadSource === 'thread_title') {
+      this.unbind(t); refuse('INELIGIBLE_THREAD', 'thread is uninitialized, ephemeral or a title/helper thread'); return;
+    }
     if (typeof thread.cliVersion !== 'string' || !/^0\.162\./.test(thread.cliVersion)) {
       this.unbind(t);
-      this.versions.add(thread.cliVersion); this.diagnostic(`Codex ${thread.cliVersion} not validated; native joining refused`); return;
+      this.versions.add(thread.cliVersion); this.diagnostic(`Codex ${thread.cliVersion} not validated; native joining refused`);
+      refuse('UNTESTED_VERSION', `Codex ${thread.cliVersion ?? 'unknown'} is outside the tested 0.162.x range`); return;
     }
     if (t.current !== thread.id) this.unbind(t);
     t.current = thread.id;
+    this.store.candidatesFrom(t.diagnosticKey, []);
     const old = this.store.endpoints().find(e => e.harness === 'codex' && e.native === thread.id);
     // The native id is never inferred from timing/cwd. A successful TUI RPC response names it.
     this.store.join({ native: thread.id, harness: 'codex', name: thread.name || `codex-${thread.id.slice(-8)}`,
-      cwd: thread.cwd, binding: `${this.backend}:${thread.id}`, seen: old?.seen ?? Date.now() });
+      cwd: thread.cwd, binding: `${this.backend}:${thread.id}`, seen: old?.seen ?? Date.now(), pid: t.pid,
+      activity: thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown' });
   }
   unbind(t: Tunnel) {
     const previous = t.current; t.current = undefined;
@@ -130,6 +146,14 @@ export class Codex implements Adapter {
   }
   event(t: Tunnel, event: any) {
     const p = event.params ?? {}; const owned = t.owned;
+    if (t.current && (!p.threadId || p.threadId === t.current)) {
+      const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === t.current && e.joined);
+      if (e) {
+        if (event.method === 'turn/started') this.store.activity(e.id, 'busy');
+        if (event.method === 'turn/completed') this.store.activity(e.id, 'idle');
+        if (event.method === 'thread/status/changed') this.store.activity(e.id, p.status?.type === 'idle' ? 'idle' : p.status?.type === 'active' ? 'busy' : 'unknown');
+      }
+    }
     if (!owned) return;
     if (p.threadId && p.threadId !== t.current) return;
     // Approval requests are forwarded untouched. The daemon records attention, never consent.
@@ -168,6 +192,8 @@ export class Codex implements Adapter {
     try {
       const { thread } = await t.call('thread/read', { threadId: endpoint.native, includeTurns: false }, 3000);
       if (!t.alive || t.current !== endpoint.native) return 'gone';
+      const activity = thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown';
+      this.store.activity(endpoint.id, activity);
       return thread.status?.type === 'idle' ? 'idle' : 'busy';
     } catch { return t.alive && t.current === endpoint.native ? 'busy' : 'gone'; }
   }

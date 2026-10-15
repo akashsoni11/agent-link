@@ -52,7 +52,8 @@ export class Store {
         id TEXT PRIMARY KEY, message_id TEXT NOT NULL, reason TEXT NOT NULL,
         sent INTEGER NOT NULL DEFAULT 0, UNIQUE(message_id,reason));
     `);
-    // Additive, restart-safe migration of pre-owner-API mailboxes.
+    // Additive, atomic migration of pre-owner-API mailboxes.
+    this.transaction(() => {
     const add = (table: string, column: string, declaration: string) => {
       if (!(this.db.prepare(`PRAGMA table_info(${table})`).all() as any[]).some(c => c.name === column))
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
@@ -84,12 +85,14 @@ export class Store {
       }
     }
     this.db.exec(`INSERT INTO events(type,data) SELECT 'message.created',json_object(${json('messages', 'm')}) FROM messages m WHERE updated_seq=0;
-      UPDATE messages SET updated_seq=(SELECT seq FROM events WHERE json_extract(data,'$.id')=messages.id AND type='message.created' ORDER BY seq DESC LIMIT 1) WHERE updated_seq=0;`);
+      UPDATE messages SET updated_seq=(SELECT seq FROM events WHERE json_extract(data,'$.id')=messages.id AND type='message.created' ORDER BY seq DESC LIMIT 1) WHERE updated_seq=0;
+      UPDATE events SET data=json_set(data,'$.updated_seq',seq) WHERE type='message.created' AND json_extract(data,'$.updated_seq')=0;`);
     // A pending attempt is not proof of a safe-to-retry queue entry.
     this.db.exec(`UPDATE messages SET state='unknown', reason='daemon restarted during submission'
       WHERE id IN (SELECT message_id FROM attempts WHERE outcome='pending');
       UPDATE attempts SET outcome='unknown' WHERE outcome='pending';`);
     for (const m of this.messages().filter(m => m.state === 'unknown')) this.notice(m, 'submission unknown after restart; not retried');
+    });
   }
   transaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -146,10 +149,10 @@ export class Store {
     );
   }
   patch(id: string, changes: Partial<Pick<Message, 'state' | 'reason' | 'turn_id' | 'request_state'>>) {
-    for (const [key, value] of Object.entries(changes)) {
-      if (!['state', 'reason', 'turn_id', 'request_state'].includes(key)) throw new Error('invalid message patch');
-      this.db.prepare(`UPDATE messages SET ${key}=? WHERE id=?`).run(value ?? null, id);
-    }
+    const entries = Object.entries(changes);
+    for (const [key] of entries) if (!['state', 'reason', 'turn_id', 'request_state'].includes(key)) throw new Error('invalid message patch');
+    if (entries.length) this.db.prepare(`UPDATE messages SET ${entries.map(([key]) => `${key}=?`).join(',')} WHERE id=?`)
+      .run(...entries.map(([, value]) => value ?? null), id);
   }
   result(caller: string, key: string): any | undefined {
     const row = this.db.prepare('SELECT result FROM invocations WHERE caller=? AND key=?').get(caller, key);
@@ -179,18 +182,29 @@ export class Store {
     if (cursor > this.seq()) throw new APIError('INVALID_CURSOR', 'cursor is ahead of this mailbox; take a new snapshot');
     const rows = this.db.prepare(`SELECT * FROM messages WHERE updated_seq>? ${conversation === undefined ? '' : 'AND conversation_id=?'} ORDER BY updated_seq LIMIT ?`)
       .all(...(conversation === undefined ? [cursor, size + 1] : [cursor, conversation, size + 1])) as Message[];
-    const more = rows.length > size; const messages = rows.slice(0, size);
+    const messages: Message[] = []; let bytes = 0;
+    for (const row of rows.slice(0, size)) {
+      const length = Buffer.byteLength(JSON.stringify(row));
+      if (messages.length && bytes + length > 1024 * 1024) break;
+      messages.push(row); bytes += length;
+    }
+    const more = rows.length > messages.length;
     return { messages, seq: more ? messages.at(-1)!.updated_seq! : this.seq(), more };
   }
   events(after: number, limit = 256): Event[] {
     return (this.db.prepare('SELECT * FROM events WHERE seq>? ORDER BY seq LIMIT ?').all(after, limit) as any[])
-      .map(e => ({ seq: e.seq, type: e.type, data: JSON.parse(e.data) }));
+      .map(e => {
+        const data = JSON.parse(e.data);
+        if (e.type.startsWith('endpoint.')) data.joined = Boolean(data.joined);
+        return { seq: e.seq, type: e.type, data };
+      });
   }
   eventFloor(): number { return Number(this.db.prepare('SELECT COALESCE(MIN(seq),0) AS seq FROM events').get()!.seq); }
   pruneEvents() { this.db.prepare('DELETE FROM events WHERE seq <= ?').run(this.seq() - 10_000); }
   candidates() { return [...this.diagnostics.values()].flat(); }
   candidatesFrom(source: string, rows: Omit<Candidate, 'since'>[]) {
     const prior = this.diagnostics.get(source) ?? [];
+    if (!rows.length) { this.diagnostics.delete(source); return; }
     this.diagnostics.set(source, rows.slice(0, 1000).map(row => ({ ...row, since: prior.find(p => p.harness === row.harness && p.pid === row.pid && p.native === row.native && p.code === row.code)?.since ?? Date.now() })));
   }
   paused() { return this.db.prepare("SELECT value FROM settings WHERE key='paused'").get()?.value === 'true'; }

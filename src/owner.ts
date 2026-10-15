@@ -1,7 +1,7 @@
 import type { Socket } from 'node:net';
 import { createRequire } from 'node:module';
 import { Store, type Endpoint } from './store.js';
-import { Router } from './router.js';
+import { Router, BODY_MAX } from './router.js';
 import { APIError, integer } from './errors.js';
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
@@ -10,8 +10,8 @@ export const TESTED = { codex: '0.162.x', grok: '1.0.52' };
 export const publicEndpoint = (e: Endpoint) => ({ ...e, joined: Boolean(e.joined) });
 export function ownerRead(store: Store, router: Router, request: any): unknown {
   switch (request.method) {
-    case 'hello': return { api: 1, version, methods: OWNER_METHODS, limits: { ...router.limits, body_max: 16 * 1024 }, tested: TESTED,
-      events: { retained: 10_000, batch: 256, buffer_max: 128 * 1024 }, pid: { codex: 'unavailable on Node socket API; null unless independently verified' } };
+    case 'hello': return { api: 1, version, seq: store.seq(), methods: OWNER_METHODS, limits: { ...router.limits, body_max: BODY_MAX }, tested: TESTED,
+      events: { retained: 10_000, batch: 256, buffer_max: 128 * 1024 }, pid: { codex: 'best-effort macOS kernel socket-pair lookup via lsof; null if unavailable or ambiguous' } };
     case 'endpoints':
       if (request.include_left !== undefined && typeof request.include_left !== 'boolean') throw new APIError('INVALID_ARGUMENT', 'include_left must be boolean');
       return store.endpoints().filter(e => e.joined || request.include_left).map(publicEndpoint);
@@ -46,8 +46,13 @@ export class Subscriptions {
     const high = this.store.seq(); const floor = this.store.eventFloor();
     for (const [conn, after] of this.clients) {
       if (after > high || (floor > 0 && after < floor - 1)) { this.resync(conn, 'cursor outside retained history; refresh endpoints and messages'); continue; }
+      let bytes = 0;
       for (const event of this.store.events(after)) {
-        if (conn.writableLength > 128 * 1024 || !conn.write(JSON.stringify(event) + '\n')) {
+        const line = JSON.stringify(event) + '\n';
+        const size = Buffer.byteLength(line);
+        if (bytes && bytes + size > 64 * 1024) break;
+        bytes += size;
+        if (conn.writableLength + size > 128 * 1024 || !conn.write(line)) {
           this.resync(conn, 'slow subscriber; refresh endpoints and messages'); break;
         }
         this.clients.set(conn, event.seq);

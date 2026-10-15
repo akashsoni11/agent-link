@@ -4,7 +4,7 @@ import { join, dirname, resolve } from 'node:path';
 import { connect } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { Store, type Endpoint, type Message } from './store.js';
+import { Store, type Endpoint, type Message, type Candidate } from './store.js';
 import type { Adapter, Delivery } from './router.js';
 
 export type Peer = { pid: number; sessionId: string; name: string; cwd: string; sock: string; procStart: string; harness: 'pi' | 'claude'; status: string };
@@ -27,24 +27,31 @@ export async function socketAlive(socket: string): Promise<boolean> {
     c.setTimeout(300, () => done(false)); c.on('error', () => done(false)); c.on('connect', () => done(true));
   });
 }
-export async function scanPeers(registry: string, allowedDirs: string[]): Promise<Peer[]> {
+export async function scanPeers(registry: string, allowedDirs: string[], rejected?: (row: Omit<Candidate, 'since'>) => void): Promise<Peer[]> {
   const rows: Peer[] = [];
   for (const file of await readdir(registry).catch(() => [])) {
     if (!/^\d+\.json$/.test(file)) continue;
+    let input: any;
+    const refuse = (code: string, reason: string) => rejected?.({ harness: input?.entrypoint === 'pi' ? 'pi' : 'claude',
+      pid: Number(file.slice(0, -5)), cwd: typeof input?.cwd === 'string' ? input.cwd : '?',
+      ...(typeof input?.sessionId === 'string' ? { native: input.sessionId } : {}), code, reason });
     try {
       const f = join(registry, file); const stat = await lstat(f);
-      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022)) continue;
-      const e = JSON.parse(await readFile(f, 'utf8'));
-      if (String(e.pid) !== file.slice(0, -5) || !e.sessionId || e.peerProtocol !== 1 || e.entrypoint === 'agent-link') continue;
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022)) { refuse('UNSAFE_REGISTRY', 'registry entry is not a safe file owned by this user'); continue; }
+      const e = input = JSON.parse(await readFile(f, 'utf8'));
+      if (e.entrypoint === 'agent-link') continue;
+      if (String(e.pid) !== file.slice(0, -5) || !e.sessionId || e.peerProtocol !== 1) { refuse('INVALID_REGISTRY', 'PID/session/protocol does not match the registry entry'); continue; }
       const sock = e.messagingSocketPath;
-      if (typeof sock !== 'string' || !allowedDirs.map(resolveDir => resolve(resolveDir)).includes(dirname(resolve(sock)))) continue;
+      if (typeof sock !== 'string' || !allowedDirs.map(resolveDir => resolve(resolveDir)).includes(dirname(resolve(sock)))) { refuse('SOCKET_OUTSIDE_ALLOWED_DIR', 'peer socket is outside the allowed directories'); continue; }
       const s = await lstat(sock);
-      if (!s.isSocket() || s.uid !== process.getuid?.() || (s.mode & 0o077)) continue;
+      if (!s.isSocket() || s.uid !== process.getuid?.() || (s.mode & 0o077)) { refuse('UNSAFE_SOCKET', 'peer socket is not private and owned by this user'); continue; }
       const start = processStart(e.pid);
-      if (!start || (e.procStart && !startMatches(e.pid, e.procStart, start)) || !(await socketAlive(sock))) continue;
+      if (!start) { refuse('PROCESS_GONE', 'peer process is no longer live'); continue; }
+      if (e.procStart && !startMatches(e.pid, e.procStart, start)) { refuse('START_TIME_MISMATCH', 'peer PID start time does not match the registry'); continue; }
+      if (!(await socketAlive(sock))) { refuse('SOCKET_UNREACHABLE', 'peer socket is not accepting connections'); continue; }
       rows.push({ pid: e.pid, sessionId: e.sessionId, name: e.name ?? `pid-${e.pid}`, cwd: e.cwd ?? '?', sock,
         procStart: start, harness: e.entrypoint === 'pi' ? 'pi' : 'claude', status: e.status ?? 'unknown' });
-    } catch { /* invalid, stale or concurrently replaced entry: never use it */ }
+    } catch { refuse('INVALID_OR_STALE_ENTRY', 'entry or socket is invalid, stale or concurrently replaced'); }
   }
   return rows;
 }
@@ -69,7 +76,9 @@ export class Peers implements Adapter {
   private misses = new Map<string, number>();
   constructor(readonly store: Store, readonly registry: string, readonly dirs: string[], readonly senderSocket: (id: string) => string | undefined) {}
   async refresh() {
-    const fresh = await scanPeers(this.registry, this.dirs);
+    const diagnostics: Omit<Candidate, 'since'>[] = [];
+    const fresh = await scanPeers(this.registry, this.dirs, row => diagnostics.push(row));
+    this.store.candidatesFrom('peers', diagnostics);
     for (const old of this.rows) {
       const key = `${old.harness}:${old.sessionId}`;
       if (fresh.some(p => p.harness === old.harness && p.sessionId === old.sessionId)) { this.misses.delete(key); continue; }
@@ -82,7 +91,8 @@ export class Peers implements Adapter {
       const old = this.store.endpoints().find(e => e.harness === p.harness && e.native === p.sessionId);
       const binding = `${p.pid}:${p.procStart}:${p.sock}`;
       const e = this.store.join({ native: p.sessionId, harness: p.harness, name: p.name, cwd: p.cwd,
-        binding, seen: p.status === 'idle' && old?.binding === binding ? old.seen : Date.now() });
+        binding, seen: p.status === 'idle' && old?.binding === binding ? old.seen : Date.now(), pid: p.pid,
+        activity: p.status === 'idle' ? 'idle' : ['busy', 'working', 'active'].includes(p.status) ? 'busy' : 'unknown' });
       joined.add(e.id);
     }
     for (const e of this.store.endpoints()) if ((e.harness === 'claude' || e.harness === 'pi') && !joined.has(e.id)) this.store.leave(e.id);
