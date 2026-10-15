@@ -1,0 +1,2 @@
+# time	name	exit	seconds	cmd
+2026-10-15T08:31:00Z	prereq-codex-remote-meta	0	0	python3 -I spikes/verify_remote_meta.py spikes/evidence/2026-10-15-remote-meta-probe.jsonl
