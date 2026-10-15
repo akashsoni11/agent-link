@@ -18,7 +18,7 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
   const dir = await mkdtemp(resolve('.build/runtime/px-'));
   const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
   const upstream = createServer(); const wss = new WebSocketServer({ server: upstream });
-  let native, submitted, turn = 0, busy = false; const nativeCalls = [];
+  let native, submitted, turn = 0, busy = false, nextThread = 'thread-one', version = '0.162.1'; const nativeCalls = [];
   const emit = (method, params, id) => native.send(JSON.stringify({ method, params, ...(id !== undefined ? { id } : {}) }));
   wss.on('connection', ws => {
     native = ws;
@@ -26,7 +26,7 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
       const m = JSON.parse(data.toString()); nativeCalls.push(m);
       if (!m.method || m.id === undefined) return;
       let result = {};
-      if (m.method === 'thread/start') result = { thread: { id: 'thread-one', cwd: dir, cliVersion: '0.162.1', ephemeral: false } };
+      if (['thread/start', 'thread/resume'].includes(m.method)) result = { thread: { id: nextThread, cwd: dir, cliVersion: version, ephemeral: false } };
       if (m.method === 'thread/read') result = { thread: { id: 'thread-one', status: { type: busy ? 'active' : 'idle' } } };
       if (m.method === 'turn/start') { submitted = m; result = { turn: { id: `native-turn-${++turn}` } }; }
       ws.send(JSON.stringify({ id: m.id, result }));
@@ -46,6 +46,7 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
   const sender = store.join({ native: 'other', name: 'other', harness: 'codex', cwd: dir, binding: 'other', seen: Date.now() });
   const request = router.send(sender.id, 'req', { to: target.id, kind: 'request', body: 'review' });
   busy = true; await router.tick(); assert.equal(store.message(request.id).state, 'queued'); assert.equal(submitted, undefined);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM attempts').get().n, 0, 'busy liveness probes are not submission attempts');
   busy = false; await router.tick(); assert.equal(store.message(request.id).state, 'delivered');
   assert.deepEqual(Object.keys(submitted.params).sort(), ['input', 'threadId']);
   assert.equal(submitted.params.threadId, 'thread-one');
@@ -60,6 +61,11 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
   emit('turn/completed', { threadId: 'thread-one', turn: { id: 'native-turn-1', status: 'completed' } });
   await sleep(20); proxy.flush();
   assert.equal(store.message(request.id).request_state, 'open'); assert.equal(store.messages().length, 1);
+  nextThread = 'unsupported-thread'; version = '0.999.0';
+  client.send(JSON.stringify({ id: 4, method: 'thread/resume', params: { threadId: nextThread } }));
+  await until(() => received.find(m => m.id === 4));
+  assert.equal(store.endpoint(target.id).joined, false, 'switching to an unsupported native thread must unbind the old visible target');
+  assert.equal(store.endpoints().some(e => e.native === nextThread && e.joined), false);
   client.close(); await until(() => !store.endpoint(target.id).joined);
   assert.equal(store.endpoint(sender.id).joined, true);
 });

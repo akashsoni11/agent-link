@@ -2,8 +2,9 @@
 import { call, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { spawn } from 'node:child_process';
-import { open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { open, mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { templates } from './install.js';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 const [command = 'help', id] = process.argv.slice(2);
@@ -27,8 +28,16 @@ async function ensure() {
   console.log(status.proxy);
 }
 try {
-  if (command === 'help' || command === '--help') console.log(`agent-link\n  status | list | pause | resume | trace [message_id] | ensure\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nStart: node dist/daemon.js\nOffline demo: npm run demo\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.`);
+  if (command === 'help' || command === '--help') console.log(`agent-link\n  status | list | pause | resume | trace [message_id] | ensure | templates [output-dir]\nState directory: AGENT_LINK_STATE (default ~/.local/state/agent-link).\nStart: node dist/daemon.js\nOffline demo: npm run demo\nCodex TUIs must use the native proxy printed by ensure, not the upstream daemon.\nConfiguration: <state>/config.json; set codex, peers or grok to false to disable discovery.`);
   else if (command === 'ensure') await ensure();
+  else if (command === 'templates') {
+    const directory = resolve(id ?? '.build/install');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const root = fileURLToPath(new URL('../', import.meta.url));
+    for (const [name, content] of Object.entries(templates(root, stateDir())))
+      await writeFile(join(directory, name), content, { flag: 'wx', mode: 0o600 });
+    console.log(`Generated installation templates in ${directory}. No user settings were changed.\nReview docs/launcher.md before merging configuration or loading launchd. Existing files are never overwritten.`);
+  }
   else if (['status', 'list', 'pause', 'resume', 'trace'].includes(command))
     console.log(JSON.stringify(await call(toolSocket(), { method: command, id }), null, 2));
   else throw new Error(`unknown command: ${command}`);

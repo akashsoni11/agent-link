@@ -1,0 +1,79 @@
+{
+  "started": "2026-10-15T11:26:58.293Z",
+  "runtime": "/Users/tanujsharma/Projects/agent-link/.build/live-grok/run-mv9gepkl",
+  "cwd": "/Users/tanujsharma/Projects",
+  "steps": [
+    {
+      "t": "2026-10-15T11:27:02.514Z",
+      "name": "joined",
+      "session": "01a13f50-ca5f-7780-a5b4-e215cc2ec897",
+      "binding": "/Users/tanujsharma/Projects/agent-link/.build/live-grok/run-mv9gepkl/l.sock|tui:48795:1792063619447711",
+      "generation": 1,
+      "tui": 48795,
+      "leader": 59709
+    },
+    {
+      "t": "2026-10-15T11:27:10.713Z",
+      "name": "fresh-not-joined",
+      "session": "01a13f50-d925-7372-bd61-600568810eb0",
+      "tui": 68669,
+      "leaderBefore": 59709,
+      "leaderAfter": 59709,
+      "dGeneration": 1
+    },
+    {
+      "t": "2026-10-15T11:27:11.008Z",
+      "name": "delivered",
+      "message": "msg_8449b485-4428-4148-9262-f289857d197d",
+      "turn": "64f55088-574f-4b14-8676-d0d64616f373",
+      "ms": 289
+    },
+    {
+      "t": "2026-10-15T11:27:32.245Z",
+      "name": "answered",
+      "answer": "LIVE-ANSWER-1",
+      "calls": [
+        {
+          "tokenLength": 43,
+          "who": {
+            "id": "ep_5f587882-102d-47b7-bc2a-574dbe686530",
+            "generation": 1
+          },
+          "args": {
+            "note": "LIVE-NOTE"
+          },
+          "argsCarryToken": false
+        }
+      ],
+      "visible": true
+    },
+    {
+      "t": "2026-10-15T11:27:40.211Z",
+      "name": "busy",
+      "state": "queued",
+      "reason": "native busy; waiting for idle"
+    },
+    {
+      "t": "2026-10-15T11:28:12.242Z",
+      "name": "busy-then-delivered",
+      "turn": "87208732-bb46-479b-87ec-aa6257e46dcc"
+    },
+    {
+      "t": "2026-10-15T11:28:14.726Z",
+      "name": "switched",
+      "joined": false,
+      "stale": "failed",
+      "reason": "endpoint gone or generation changed"
+    },
+    {
+      "t": "2026-10-15T11:28:46.314Z",
+      "name": "closed",
+      "joined": 0
+    }
+  ],
+  "diagnostics": [
+    "Grok leader /Users/tanujsharma/Projects/agent-link/.build/live-grok/run-mv9gepkl/l.sock skipped: Error: native _x.ai/sessions/list timed out; submission may be unknown"
+  ],
+  "finished": "2026-10-15T11:28:47.318Z",
+  "ok": true
+}

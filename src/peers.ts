@@ -10,8 +10,15 @@ import type { Adapter, Delivery } from './router.js';
 export type Peer = { pid: number; sessionId: string; name: string; cwd: string; sock: string; procStart: string; harness: 'pi' | 'claude'; status: string };
 export function processStart(pid: number): string | undefined {
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
-  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim() || undefined; }
+  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim() || undefined; }
   catch { return; }
+}
+function startMatches(pid: number, claimed: string, utc: string): boolean {
+  if (claimed === utc) return true;
+  // Claude stores UTC; pi-claude-link historically inherited the process timezone.
+  // Verify that exact local representation too, never treat an arbitrary date as a live PID.
+  try { return claimed === execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim(); }
+  catch { return false; }
 }
 export async function socketAlive(socket: string): Promise<boolean> {
   return new Promise(resolve => {
@@ -34,7 +41,7 @@ export async function scanPeers(registry: string, allowedDirs: string[]): Promis
       const s = await lstat(sock);
       if (!s.isSocket() || s.uid !== process.getuid?.() || (s.mode & 0o077)) continue;
       const start = processStart(e.pid);
-      if (!start || (e.procStart && start !== e.procStart) || !(await socketAlive(sock))) continue;
+      if (!start || (e.procStart && !startMatches(e.pid, e.procStart, start)) || !(await socketAlive(sock))) continue;
       rows.push({ pid: e.pid, sessionId: e.sessionId, name: e.name ?? `pid-${e.pid}`, cwd: e.cwd ?? '?', sock,
         procStart: start, harness: e.entrypoint === 'pi' ? 'pi' : 'claude', status: e.status ?? 'unknown' });
     } catch { /* invalid, stale or concurrently replaced entry: never use it */ }
@@ -59,9 +66,17 @@ export function writeFrame(socket: string, frame: unknown): Promise<void> {
 }
 export class Peers implements Adapter {
   rows: Peer[] = [];
+  private misses = new Map<string, number>();
   constructor(readonly store: Store, readonly registry: string, readonly dirs: string[], readonly senderSocket: (id: string) => string | undefined) {}
   async refresh() {
-    this.rows = await scanPeers(this.registry, this.dirs);
+    const fresh = await scanPeers(this.registry, this.dirs);
+    for (const old of this.rows) {
+      const key = `${old.harness}:${old.sessionId}`;
+      if (fresh.some(p => p.harness === old.harness && p.sessionId === old.sessionId)) { this.misses.delete(key); continue; }
+      const misses = (this.misses.get(key) ?? 0) + 1; this.misses.set(key, misses);
+      if (misses < 3 && processStart(old.pid) === old.procStart) fresh.push(old);
+    }
+    this.rows = fresh;
     const joined = new Set<string>();
     for (const p of this.rows) {
       const old = this.store.endpoints().find(e => e.harness === p.harness && e.native === p.sessionId);
@@ -76,7 +91,11 @@ export class Peers implements Adapter {
     // Discovery is repeated before using the stored address; names are not re-resolved.
     const rows = await scanPeers(this.registry, this.dirs);
     const p = rows.find(p => p.sessionId === e.native && `${p.pid}:${p.procStart}:${p.sock}` === e.binding);
-    if (!p) return { state: 'gone', reason: 'native peer binding is no longer live' };
+    if (!p) {
+      const known = this.rows.find(p => p.sessionId === e.native && `${p.pid}:${p.procStart}:${p.sock}` === e.binding);
+      if (known && processStart(known.pid) === known.procStart) return { state: 'busy', reason: 'native peer temporarily unreachable; retrying discovery' };
+      return { state: 'gone', reason: 'native peer binding is no longer live' };
+    }
     const sender = this.store.endpoint(m.from_id);
     const socket = this.senderSocket(sender.id);
     if (!socket) return { state: 'refused', reason: 'sender has no live peer stub' };

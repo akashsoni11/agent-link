@@ -3,10 +3,11 @@
 // Router tests don't reach native framing/registry/process ownership.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, writeFile, lstat, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, lstat, rm, rename } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'node:net';
+import { execFileSync } from 'node:child_process';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Stubs } from '../dist/stubs.js';
@@ -23,7 +24,9 @@ test('native stubs: two real anchors, sender validation, markers and ownership-s
   await new Promise(resolve => native.listen(peerSocket, resolve));
   const { chmod } = await import('node:fs/promises'); await chmod(peerSocket, 0o600);
   const entry = { pid: process.pid, sessionId: 'native-pi-test', name: 'pi-test', cwd: root,
-    procStart: processStart(process.pid), peerProtocol: 1, entrypoint: 'pi', status: 'idle', messagingSocketPath: peerSocket };
+    // Claude's registry records UTC even when this harness runs in a local timezone.
+    procStart: execFileSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim(),
+    peerProtocol: 1, entrypoint: 'pi', status: 'idle', messagingSocketPath: peerSocket };
   await writeFile(join(registry, `${process.pid}.json`), JSON.stringify(entry), { mode: 0o600 });
   let stubs;
   const peers = new Peers(store, registry, [sockets], id => stubs.socket(id));
@@ -31,7 +34,15 @@ test('native stubs: two real anchors, sender validation, markers and ownership-s
   t.after(async () => { await stubs.close(); await new Promise(r => native.close(r)); store.close(); await rm(root, { recursive: true }); });
   const joinPeer = native => store.join({ native, name: native, harness: 'codex', cwd: root, binding: native, seen: Date.now() });
   const a = joinPeer('codex-one'), b = joinPeer('codex-two');
-  await peers.refresh(); await stubs.refresh();
+  await peers.refresh();
+  assert.ok(peers.rows.some(p => p.sessionId === 'native-pi-test'), 'a live peer with a verified UTC process-start record must be discovered');
+  const sender = store.endpoints().find(e => e.native === 'native-pi-test');
+  const registryFile = join(registry, `${process.pid}.json`), hidden = `${registryFile}.hidden`;
+  await rename(registryFile, hidden); await peers.refresh();
+  assert.equal(store.endpoint(sender.id).joined, true, 'a transient scan miss must not revoke a still-live native process');
+  await rename(hidden, registryFile); await peers.refresh();
+  assert.equal(store.endpoint(sender.id).generation, sender.generation, 'transient discovery must not break pending reply correlation');
+  await stubs.refresh();
   const files = (await readdir(registry)).filter(f => /^\d+\.json$/.test(f));
   assert.equal(files.length, 3);
   const entries = await Promise.all(files.map(f => readFile(join(registry, f), 'utf8').then(JSON.parse)));

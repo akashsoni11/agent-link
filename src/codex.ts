@@ -18,11 +18,11 @@ class Tunnel {
   owned?: Owned;
   alive = true;
   constructor(readonly downstream: WebSocket, readonly upstream: WebSocket, readonly owner: Codex) {}
-  call(method: string, params: unknown): Promise<any> {
+  call(method: string, params: unknown, timeout = 30_000): Promise<any> {
     const id = `agent-link:${randomUUID()}`;
     return new Promise((resolve, reject) => {
       if (!this.alive || this.upstream.readyState !== WebSocket.OPEN) { reject(new Error('TUI tunnel is disconnected')); return; }
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`native ${method} timed out; submission unknown`)); }, 30_000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`native ${method} timed out; submission unknown`)); }, timeout);
       this.pending.set(id, { resolve, reject, timer });
       this.upstream.send(JSON.stringify({ id, method, params }), error => {
         if (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }
@@ -40,8 +40,8 @@ class Tunnel {
       const m = JSON.parse(data.toString());
       if (m.id !== undefined && m.method) this.requests.set(String(m.id), m.method);
       if (m.method === 'thread/unsubscribe' && m.params?.threadId === this.current) this.owner.unbind(this);
-      if (/^turn\/(start|steer|interrupt)$/.test(m.method ?? '') && m.params?.threadId === this.current && this.owned)
-        this.owned.clean = false;
+      if (/^turn\/(start|steer|interrupt)$/.test(m.method ?? '') && m.params?.threadId === this.current)
+        this.owner.contaminate(this.current);
     } catch { /* transparent forwarding: the native server validates its own protocol */ }
     if (this.upstream.readyState === WebSocket.OPEN) this.upstream.send(data, { binary });
   }
@@ -106,7 +106,8 @@ export class Codex implements Adapter {
   }
   bind(t: Tunnel, thread: any) {
     if (!t.initialized || !thread.id || thread.ephemeral || thread.threadSource === 'thread_title') return;
-    if (thread.cliVersion && !/^0\.162\./.test(thread.cliVersion)) {
+    if (typeof thread.cliVersion !== 'string' || !/^0\.162\./.test(thread.cliVersion)) {
+      this.unbind(t);
       this.versions.add(thread.cliVersion); this.diagnostic(`Codex ${thread.cliVersion} not validated; native joining refused`); return;
     }
     if (t.current !== thread.id) this.unbind(t);
@@ -124,12 +125,15 @@ export class Codex implements Adapter {
       if (e) this.store.leave(e.id);
     }
   }
+  contaminate(native: string | undefined) {
+    for (const t of this.tunnels) if (t.current === native && t.owned) t.owned.clean = false;
+  }
   event(t: Tunnel, event: any) {
     const p = event.params ?? {}; const owned = t.owned;
     if (!owned) return;
     if (p.threadId && p.threadId !== t.current) return;
     // Approval requests are forwarded untouched. The daemon records attention, never consent.
-    if (event.id !== undefined && /requestApproval|requestUserInput|elicitation/.test(event.method ?? '')) {
+    if (event.id !== undefined && (p.turnId === owned.turn || !p.turnId) && /requestApproval|requestUserInput|elicitation/.test(event.method ?? '')) {
       this.store.notice(this.store.message(owned.message), `waiting on human/native request: ${event.method}`);
     }
     const turn = p.turnId ?? p.turn?.id;
@@ -158,12 +162,18 @@ export class Codex implements Adapter {
       }
     }
   }
+  async probe(endpoint: Endpoint): Promise<'idle' | 'busy' | 'gone'> {
+    const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
+    if (!t) return 'gone';
+    try {
+      const { thread } = await t.call('thread/read', { threadId: endpoint.native, includeTurns: false }, 3000);
+      if (!t.alive || t.current !== endpoint.native) return 'gone';
+      return thread.status?.type === 'idle' ? 'idle' : 'busy';
+    } catch { return t.alive && t.current === endpoint.native ? 'busy' : 'gone'; }
+  }
   async deliver(endpoint: Endpoint, message: Message, text: string): Promise<Delivery> {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
     if (!t) return { state: 'gone', reason: 'no TUI is attached through the agent-link native proxy' };
-    const { thread } = await t.call('thread/read', { threadId: endpoint.native, includeTurns: false });
-    if (!t.alive || t.current !== endpoint.native) return { state: 'gone', reason: 'TUI disconnected or switched conversation' };
-    if (thread.status?.type !== 'idle') return { state: 'busy' };
     if (t.owned && !t.owned.complete) {
       // A stalled/uncertain turn must be confirmed idle; never forward its output as a clean answer.
       t.owned.clean = false; t.owned = undefined;

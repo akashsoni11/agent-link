@@ -28,7 +28,8 @@ for (const name of Object.keys(schemas) as (keyof typeof schemas)[]) {
     // Retain one invocation key throughout reconnect retries, independent of JSON-RPC request id.
     const meta = extra._meta ?? {};
     const invocation = randomUUID();
-    const request = { method: 'tool', tool: name, args, meta, invocation, pid: process.pid };
+    const request = { method: 'tool', tool: name, args, meta, invocation, pid: process.pid,
+      ...(process.env.AGENT_LINK_GROK_TOKEN ? { grokToken: process.env.AGENT_LINK_GROK_TOKEN } : {}) };
     const deadline = Date.now() + 20_000;
     let last: unknown;
     while (Date.now() < deadline && !extra.signal.aborted) {

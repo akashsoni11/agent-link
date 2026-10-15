@@ -24,3 +24,39 @@
 2026-10-15T11:14:47Z	build	0	1	npm run build
 2026-10-15T11:14:48Z	tests	0	0	npm test
 2026-10-15T11:14:48Z	whitespace	0	0	git diff --check
+2026-10-15T11:12:41Z	build	0	0	npm run build
+2026-10-15T11:12:41Z	install	0	2	node --test test/install.test.mjs
+2026-10-15T11:13:36Z	build	0	1	npm run build
+2026-10-15T11:13:37Z	install	0	1	node --test test/install.test.mjs
+2026-10-15T11:13:39Z	test	0	1	npm test
+2026-10-15T11:13:56Z	install-mutations	0	6	python3 -I test/install-mutations.py
+2026-10-15T11:16:57Z	peer-timezone-before	1	0	node --test test/stubs.test.mjs
+2026-10-15T11:17:16Z	peer-timezone-before	1	0	node --test test/stubs.test.mjs
+2026-10-15T11:17:16Z	build	0	1	npm run build
+2026-10-15T11:17:17Z	peer-timezone	0	0	node --test test/stubs.test.mjs
+2026-10-15T11:17:17Z	install	0	2	node --test test/install.test.mjs
+2026-10-15T11:19:41Z	peers-progress	0	0	bash -c superset\ terminals\ list\ --local\ --workspace\ a803b977-cc52-43b0-9a9f-cd4f1b10f586\ --json\ \>\ .build/live/peers-terminals.json
+2026-10-15T11:20:02Z	peers-debug	0	1	bash -c for\ id\ in\ 2c7302b4-aa74-4713-a975-bd9242eb2d73\ 8c7152e8-7b44-4009-b0b8-8a49b4506305\ eed9712c-28bb-4b2f-8be9-8eabbc262ccd\;\ do\ superset\ terminals\ read\ --local\ --workspace\ a803b977-cc52-43b0-9a9f-cd4f1b10f586\ --terminal\ \"\$id\"\ --max-lines\ 100\ --json\;\ done\ \>\ .build/live/peers-debug.json
+2026-10-15T11:18:24Z	live-peers	1	191	node scripts/live-peers.mjs
+2026-10-15T11:21:55Z	crash-recovery	0	0	node --test test/crash.test.mjs
+2026-10-15T11:24:39Z	peers-trace-debug	0	0	bash -c AGENT_LINK_STATE=\"\$PWD/.build/live/pe-1792063252494\"\ node\ dist/cli.js\ trace\ \>\ .build/live/peers-trace-debug.json
+2026-10-15T11:20:52Z	live-peers	1	236	node scripts/live-peers.mjs
+2026-10-15T11:25:24Z	inline-marker-before	1	0	node --test --test-name-pattern=correlation test/router.test.mjs
+2026-10-15T11:28:43Z	probe-intent-before	1	0	node --test test/codex-proxy.test.mjs
+2026-10-15T11:28:43Z	build	0	1	npm run build
+2026-10-15T11:28:44Z	core-fixes	0	1	node --test test/router.test.mjs test/codex-proxy.test.mjs test/cli.test.mjs test/queue.test.mjs test/crash.test.mjs
+2026-10-15T11:33:05Z	live-peers	0	40	node scripts/live-peers.mjs
+2026-10-15T11:24:56Z	grok-build	0	1	npx tsc -p .
+2026-10-15T11:26:58Z	grok-live	0	109	node scripts/grok-live.mjs spikes/evidence/2026-10-15-grok-live.json
+2026-10-15T11:30:58Z	grok-test	0	3	node --test test/grok.test.mjs
+2026-10-15T11:31:54Z	lane-build	0	0	npx tsc -p .
+2026-10-15T11:31:54Z	lane-test	0	4	npm test
+2026-10-15T11:32:10Z	lane-build	0	1	npx tsc -p .
+2026-10-15T11:32:11Z	grok-test	0	3	node --test test/grok.test.mjs
+2026-10-15T11:33:11Z	lane-test	0	4	npm test
+2026-10-15T11:33:15Z	grok-whitespace	0	0	git diff --check
+2026-10-15T11:37:10Z	peer-miss-before	1	0	node --test test/stubs.test.mjs
+2026-10-15T11:37:10Z	build	0	1	npm run build
+2026-10-15T11:37:11Z	test	0	4	npm test
+2026-10-15T11:37:53Z	integration-syntax	0	0	node --check scripts/live-peers.mjs
+2026-10-15T11:37:53Z	whitespace	0	0	git diff --check

@@ -25,8 +25,8 @@ test('CLI: daemon status, list, pause/resume and clean restart use owner-control
     }
     throw new Error(`daemon did not start: ${stderr}`);
   };
-  const stop = async () => {
-    daemon.kill('SIGTERM');
+  const stop = async (signal = 'SIGTERM') => {
+    daemon.kill(signal);
     await new Promise(resolve => daemon.once('exit', resolve));
   };
   t.after(async () => {
@@ -43,4 +43,8 @@ test('CLI: daemon status, list, pause/resume and clean restart use owner-control
   await stop(); daemon = start(); attach(daemon);
   assert.equal((await wait()).paused, true);
   assert.equal(cli('resume').paused, false);
+  // Real daemon SIGKILL leaves its recorded socket behind; startup may remove only that inode.
+  await stop('SIGKILL'); daemon = start(); attach(daemon);
+  assert.equal((await wait()).paused, false);
+  assert.equal(cli('status').unknown, 0);
 });

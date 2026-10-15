@@ -1,4 +1,4 @@
-import { lstat, readFile, writeFile, unlink } from 'node:fs/promises';
+import { lstat, readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { processStart } from './peers.js';
@@ -26,7 +26,9 @@ export async function acquireLock(dir: string) {
   return {
     async socket(socket: string) {
       record.sockets.push({ path: socket, inode: (await lstat(socket)).ino });
-      await writeFile(path, JSON.stringify(record), { mode: 0o600 });
+      const temporary = `${path}.${record.owner}.tmp`;
+      await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+      await rename(temporary, path);
     },
     async release() {
       const current = JSON.parse(await readFile(path, 'utf8').catch(() => '{}'));

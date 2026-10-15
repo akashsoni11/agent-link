@@ -3,6 +3,7 @@ node_modules/
 dist/
 .build/schema/
 .build/runtime/
+.build/install/
 .build/live/
 .build/live-grok/
 .build/lanes/

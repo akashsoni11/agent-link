@@ -69,6 +69,11 @@ test('correlation: out-of-order explicit answers win completion races; no answer
   const invalid = r.inbound(b, a, 'bad-marker', '[agent-link reply_to=msg_nonexistent]\ntext');
   assert.equal(store.message(invalid.id).kind, 'notification');
   assert.equal(store.message(invalid.id).in_reply_to, null);
+  const inline = send(r, a, b, 'inline-request', 'request');
+  const inlineReply = r.inbound(b, a, 'native-inline-reply', `[agent-link reply_to=${inline.id}] inline answer`);
+  assert.equal(store.message(inline.id).request_state, 'answered', 'a marker at the start is explicit correlation even with a same-line body');
+  assert.equal(store.message(inlineReply.id).in_reply_to, inline.id);
+  assert.equal(store.message(inlineReply.id).body, 'inline answer');
 });
 
 test('recovery: durable acceptance replay, pre-submit attempt and unknown never retried', async t => {

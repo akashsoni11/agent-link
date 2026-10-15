@@ -68,7 +68,8 @@ export class Store {
   }
   join(input: Omit<Endpoint, 'id' | 'generation' | 'joined'>): Endpoint {
     const old = this.endpoints().find(e => e.harness === input.harness && e.native === input.native);
-    const generation = old ? old.generation + (old.binding !== input.binding || !old.joined ? 1 : 0) : 1;
+    const nativePeer = input.harness === 'claude' || input.harness === 'pi';
+    const generation = old ? old.generation + (old.binding !== input.binding || (!old.joined && !nativePeer) ? 1 : 0) : 1;
     const row = { ...input, id: old?.id ?? uid('ep'), generation, joined: true };
     this.db.prepare(`INSERT INTO endpoints VALUES (?,?,?,?,?,?,?,?,?)
       ON CONFLICT(harness,native) DO UPDATE SET generation=excluded.generation,
@@ -81,7 +82,6 @@ export class Store {
     const peers = this.endpoints().filter(e => e.joined);
     let hits = peers.filter(e => e.id === value);
     if (!hits.length) hits = peers.filter(e => e.name === value || e.native === value);
-    if (!hits.length) hits = peers.filter(e => e.name.startsWith(value));
     if (hits.length !== 1) throw new Error(hits.length ?
       `ambiguous target: ${hits.map(e => `${e.name} (${e.id})`).join(', ')}` : `no joined target: ${value}`);
     return hits[0];

@@ -11,11 +11,12 @@ import { Codex } from './codex.js';
 import { Peers } from './peers.js';
 import { Stubs } from './stubs.js';
 import { acquireLock } from './lock.js';
+import { Grok, type GrokOptions } from './grok.js';
 
 export type Configuration = {
   codex?: false | { backend?: string };
   peers?: false | { registry?: string; socketDir?: string };
-  grok?: false;
+  grok?: false | Omit<GrokOptions, 'mcpScript' | 'toolSocket'>;
 };
 async function configuration(): Promise<Configuration> {
   try { return JSON.parse(await readFile(join(stateDir(), 'config.json'), 'utf8')); }
@@ -26,7 +27,7 @@ export async function startDaemon() {
   const config = await configuration();
   const lock = await acquireLock(dir);
   let store: Store | undefined; let router: Router | undefined;
-  let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined;
+  let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;
   let ready = false; let stopping = false;
   const server = await listen(toolSocket(), async request => {
     if (!store || !router || !ready) throw new Error('daemon is starting');
@@ -39,19 +40,28 @@ export async function startDaemon() {
         queued: store.messages().filter(m => m.state === 'queued').length,
         unknown: store.messages().filter(m => m.state === 'unknown').length,
         proxy: codex ? join(dir, 'codex.sock') : null,
-        readiness: { codex: !!codex, peers: !!peers, grok: false } };
+        readiness: { codex: !!codex, peers: !!peers, grok: !!grok } };
       case 'tool': {
         const meta = request.meta;
-        const native = meta?.['x-codex-turn-metadata']?.thread_id;
-        if (typeof native !== 'string' || typeof meta?.callId !== 'string' ||
-            (meta.threadId && meta.threadId !== native)) throw new Error('missing or inconsistent harness-set Codex thread/call metadata');
-        const e = store.endpoints().find(e => e.harness === 'codex' && e.native === native && e.joined);
-        if (!e) throw new Error('Codex thread is not joined; start a visible TUI through the agent-link launcher. Embedded, exec, helper and direct-upstream threads cannot use agent-link');
+        let e: Endpoint | undefined, key: string;
+        if (request.grokToken !== undefined) {
+          const identity = grok?.authenticate(request.grokToken);
+          if (!identity || typeof request.invocation !== 'string') throw new Error('Grok session is not joined at an authenticated native binding');
+          e = router.caller(identity.id, identity.generation);
+          key = `grok:${e.native}:${request.invocation}`;
+        } else {
+          const native = meta?.['x-codex-turn-metadata']?.thread_id;
+          if (typeof native !== 'string' || typeof meta?.callId !== 'string' ||
+              (meta.threadId && meta.threadId !== native)) throw new Error('missing or inconsistent harness-set Codex thread/call metadata');
+          e = store.endpoints().find(e => e.harness === 'codex' && e.native === native && e.joined);
+          if (!e) throw new Error('Codex thread is not joined; start a visible TUI through the agent-link launcher. Embedded, exec, helper and direct-upstream threads cannot use agent-link');
+          key = `${native}:${meta.callId}`;
+        }
         const args = request.args ?? {};
         switch (request.tool) {
           case 'list_agents': return store.endpoints().filter(p => p.joined && (!args.filter || p.name.includes(args.filter)));
-          case 'send': return router.send(e.id, `${native}:${meta.callId}`, args);
-          case 'reply': return router.reply(e.id, `${native}:${meta.callId}`, args.message_id, args.body);
+          case 'send': return router.send(e.id, key, args);
+          case 'reply': return router.reply(e.id, key, args.message_id, args.body);
           case 'message_status': return router.status(e.id, args.message_id);
           default: throw new Error('unknown tool');
         }
@@ -61,11 +71,13 @@ export async function startDaemon() {
   }).catch(async error => { await lock.release(); throw error; });
   await lock.socket(toolSocket());
   const inode = (await lstat(toolSocket())).ino;
-  let interval: NodeJS.Timeout | undefined; let active: Promise<void> = Promise.resolve();
+  let interval: NodeJS.Timeout | undefined; let discovery: Promise<void> | undefined; let projection: Promise<void> | undefined;
   try {
     // Bind first: another daemon must not open/recover this database during a submission.
     const db = await open(join(dir, 'mail.sqlite'), 'a', 0o600); await db.close();
     store = new Store(join(dir, 'mail.sqlite')); router = new Router(store);
+    // The gateway consumes status acknowledgements without ever starting an answer turn.
+    router.adapters.set('service', { async deliver() { return { state: 'delivered' as const }; } });
     for (const e of store.endpoints()) if (e.harness !== 'service') store.leave(e.id);
     const service = store.join({ native: 'agent-link-status', harness: 'service', name: 'agent-link', cwd: process.cwd(), binding: 'local-service', seen: Date.now() });
     if (config.peers !== false) {
@@ -87,28 +99,33 @@ export async function startDaemon() {
       codex = new Codex(store, router, join(dir, 'codex.sock'), config.codex?.backend ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock'));
       await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
     }
-    let running = false; let lastDiscovery = 0;
-    const tick = async () => {
-      if (running || stopping) return; running = true;
-      try {
-        if (Date.now() - lastDiscovery > 2000) {
-          await peers?.refresh(); await stubs?.refresh(); lastDiscovery = Date.now();
-        }
-        codex?.flush(); router!.expire(); router!.drainNotices(service);
-        await router!.tick(); codex?.flush();
-      } finally { running = false; }
+    if (config.grok !== false) {
+      grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: toolSocket() });
+      router.adapters.set('grok', grok);
+    }
+    let lastDiscovery = 0;
+    const tick = () => {
+      if (stopping) return;
+      if (!discovery && Date.now() - lastDiscovery > 2000) {
+        // Registry/leader loading can be slow. Never hold unrelated queues and expiry behind it.
+        discovery = Promise.all([peers?.refresh(), grok?.refresh()]).then(() => {})
+          .catch(error => console.error(String(error))).finally(() => { lastDiscovery = Date.now(); discovery = undefined; });
+      }
+      if (stubs && !projection) projection = stubs.refresh().catch(error => console.error(String(error))).finally(() => { projection = undefined; });
+      codex?.flush(); grok?.flush(); router!.expire(); router!.drainNotices(service);
+      void router!.tick().catch(error => console.error(String(error)));
     };
     ready = true;
-    await tick();
-    interval = setInterval(() => { active = tick().catch(e => console.error(String(e))); }, 300);
+    tick();
+    interval = setInterval(() => { try { tick(); } catch (error) { console.error(String(error)); } }, 300);
   } catch (error) {
-    stopping = true; await codex?.close(); await stubs?.close(); server.close(); store?.close();
+    stopping = true; await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close(); server.close(); store?.close();
     await removeOwnedSocket(toolSocket(), inode); await lock.release(); throw error;
   }
   async function close() {
     if (stopping) return; stopping = true;
     if (interval) clearInterval(interval);
-    await codex?.close(); await active; await stubs?.close();
+    await codex?.close(); await grok?.close(); await discovery; await projection; await router?.settle(); await stubs?.close();
     await new Promise<void>(resolve => server.close(() => resolve()));
     store?.close(); await removeOwnedSocket(toolSocket(), inode); await lock.release();
   }
