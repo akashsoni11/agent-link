@@ -92,7 +92,7 @@ export class Router {
     this.caller(caller);
     const m = this.store.message(id);
     if (m.from_id !== caller && m.to_id !== caller) throw new Error('message is not owned by caller');
-    return m;
+    return { ...m, notices: this.store.db.prepare('SELECT reason,sent FROM notices WHERE message_id=?').all(id) };
   }
   /** Called only for an exactly attributed native turn; explicit replies win atomically. */
   completed(messageId: string, turnId: string, answer: string, clean: boolean) {
@@ -114,9 +114,28 @@ export class Router {
       }
     }
   }
+  drainNotices(service: Endpoint) {
+    for (const row of this.store.db.prepare('SELECT * FROM notices WHERE sent=0').all()) {
+      const original = this.store.message(row.message_id as string);
+      // Delivery failures of service notices never generate notification loops.
+      const recipient = this.store.endpoint(original.from_id);
+      this.store.transaction(() => {
+        if (original.from_id !== service.id && recipient.joined && recipient.generation === original.from_gen) {
+          this.store.insert({ id: uid('msg'), conversation_id: original.conversation_id,
+            in_reply_to: null, kind: 'notification', from_id: service.id, from_gen: service.generation,
+            to_id: recipient.id, to_gen: recipient.generation,
+            body: `Delivery update for ${original.id}: ${row.reason}. This is a status notification, not a request.`,
+            hop: 0, created: Date.now(), expires_at: Date.now() + this.limits.ttl,
+            state: 'queued', reason: null, turn_id: null, request_state: null });
+        }
+        this.store.db.prepare('UPDATE notices SET sent=1 WHERE id=?').run(row.id);
+      });
+    }
+  }
   async tick() {
     this.expire();
     if (this.store.paused()) return;
+    const jobs: Promise<void>[] = [];
     for (const m of this.store.messages().filter(m => m.state === 'queued')) {
       if (this.delivering.has(m.to_id)) continue;
       const e = this.store.endpoint(m.to_id);
@@ -128,6 +147,7 @@ export class Router {
       const adapter = this.adapters.get(e.harness);
       if (!adapter) continue;
       this.delivering.add(e.id);
+      jobs.push((async () => {
       // Record intent before any write to the native transport, including one which throws.
       const attempt = this.store.beginAttempt(m);
       try {
@@ -146,6 +166,8 @@ export class Router {
         this.store.patch(m.id, { state: 'unknown', reason: String(error) });
         this.store.notice(m, 'native submission uncertain; not retried');
       } finally { this.delivering.delete(e.id); }
+      })());
     }
+    await Promise.all(jobs);
   }
 }

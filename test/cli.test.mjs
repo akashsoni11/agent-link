@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 const node = process.execPath;
@@ -12,6 +12,7 @@ const node = process.execPath;
 test('CLI: daemon status, list, pause/resume and clean restart use owner-controlled state', async t => {
   mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
   const state = mkdtempSync(resolve('.build/runtime/cli-'));
+  writeFileSync(join(state, 'config.json'), JSON.stringify({ codex: false, peers: false, grok: false }));
   const env = { ...process.env, AGENT_LINK_STATE: state };
   const start = () => spawn(node, ['dist/daemon.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let daemon = start(); let stderr = '';
@@ -33,7 +34,7 @@ test('CLI: daemon status, list, pause/resume and clean restart use owner-control
     rmSync(state, { recursive: true });
   });
   assert.equal((await wait()).paused, false);
-  assert.deepEqual(cli('list'), []);
+  assert.deepEqual(cli('list').filter(p => p.harness !== 'service'), []);
   assert.deepEqual(cli('trace'), []);
   assert.equal(cli('pause').paused, true);
   const second = start(); attach(second);

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 
-export type Harness = 'claude' | 'pi' | 'codex' | 'grok';
+export type Harness = 'claude' | 'pi' | 'codex' | 'grok' | 'service';
 export type Endpoint = {
   id: string; native: string; harness: Harness; generation: number; name: string;
   cwd: string; joined: boolean; seen: number; binding: string;
@@ -49,6 +49,7 @@ export class Store {
     this.db.exec(`UPDATE messages SET state='unknown', reason='daemon restarted during submission'
       WHERE id IN (SELECT message_id FROM attempts WHERE outcome='pending');
       UPDATE attempts SET outcome='unknown' WHERE outcome='pending';`);
+    for (const m of this.messages().filter(m => m.state === 'unknown')) this.notice(m, 'submission unknown after restart; not retried');
   }
   transaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');

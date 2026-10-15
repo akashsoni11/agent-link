@@ -1,0 +1,61 @@
+// Boundary owner: real private Unix sockets, registry files and anchor child lifetimes.
+// Catches forged sender admission, missing request markers, foreign-path cleanup and PID collisions.
+// Router tests don't reach native framing/registry/process ownership.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, lstat, rm } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createServer } from 'node:net';
+import { Store } from '../dist/store.js';
+import { Router } from '../dist/router.js';
+import { Stubs } from '../dist/stubs.js';
+import { Peers, processStart, writeFrame, envelope } from '../dist/peers.js';
+
+test('native stubs: two real anchors, sender validation, markers and ownership-safe cleanup', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const root = await mkdtemp(resolve('.build/runtime/st-'));
+  const registry = join(root, 'registry'), sockets = join(root, 's');
+  await mkdir(registry, { mode: 0o700 }); await mkdir(sockets, { mode: 0o700 });
+  const store = new Store(join(root, 'mail.sqlite')); const router = new Router(store);
+  const peerSocket = join(sockets, 'peer.sock');
+  const native = createServer(c => { c.resume(); c.on('error', () => {}); });
+  await new Promise(resolve => native.listen(peerSocket, resolve));
+  const { chmod } = await import('node:fs/promises'); await chmod(peerSocket, 0o600);
+  const entry = { pid: process.pid, sessionId: 'native-pi-test', name: 'pi-test', cwd: root,
+    procStart: processStart(process.pid), peerProtocol: 1, entrypoint: 'pi', status: 'idle', messagingSocketPath: peerSocket };
+  await writeFile(join(registry, `${process.pid}.json`), JSON.stringify(entry), { mode: 0o600 });
+  let stubs;
+  const peers = new Peers(store, registry, [sockets], id => stubs.socket(id));
+  stubs = new Stubs(router, peers, registry, sockets);
+  t.after(async () => { await stubs.close(); await new Promise(r => native.close(r)); store.close(); await rm(root, { recursive: true }); });
+  const joinPeer = native => store.join({ native, name: native, harness: 'codex', cwd: root, binding: native, seen: Date.now() });
+  const a = joinPeer('codex-one'), b = joinPeer('codex-two');
+  await peers.refresh(); await stubs.refresh();
+  const files = (await readdir(registry)).filter(f => /^\d+\.json$/.test(f));
+  assert.equal(files.length, 3);
+  const entries = await Promise.all(files.map(f => readFile(join(registry, f), 'utf8').then(JSON.parse)));
+  const anchors = entries.filter(e => e.entrypoint === 'agent-link');
+  assert.equal(new Set(anchors.map(e => e.pid)).size, 2);
+  for (const e of anchors) { assert.equal(processStart(e.pid), e.procStart); assert.equal((await lstat(e.messagingSocketPath)).mode & 0o077, 0); }
+  const frame = (from, msg_id, body) => ({ msgV: 1, type: 'user', msg_id, from,
+    message: { role: 'user', content: envelope(body, from, 'claimed name') } });
+  await writeFrame(stubs.socket(a.id), frame(`uds:${peerSocket}`, 'native-call', '[agent-link request]\nPlease review')); 
+  await sleep(30);
+  const request = store.messages()[0];
+  assert.equal(request.from_id, store.endpoints().find(e => e.native === 'native-pi-test').id);
+  assert.equal(request.to_id, a.id); assert.equal(request.kind, 'request'); assert.equal(request.body, 'Please review');
+  await writeFrame(stubs.socket(a.id), frame(`uds:${peerSocket}`, 'native-call', '[agent-link request]\nPlease review'));
+  await writeFrame(stubs.socket(b.id), frame('uds:/tmp/not-a-registered-peer.sock', 'forged', 'bad'));
+  await sleep(30); assert.equal(store.messages().length, 1);
+  const other = anchors.find(e => e.sessionId === b.id);
+  store.leave(a.id); await stubs.refresh();
+  assert.equal(stubs.socket(a.id), undefined);
+  assert.ok(processStart(other.pid));
+  assert.equal(JSON.parse(await readFile(join(registry, `${other.pid}.json`), 'utf8')).sessionId, b.id);
+  // Another owner replacing the registry entry must not be deleted when our stub leaves.
+  const foreign = { ...other, agentLinkOwner: 'other-owner' };
+  await writeFile(join(registry, `${other.pid}.json`), JSON.stringify(foreign));
+  store.leave(b.id); await stubs.refresh();
+  assert.equal(JSON.parse(await readFile(join(registry, `${other.pid}.json`), 'utf8')).agentLinkOwner, 'other-owner');
+});

@@ -1,0 +1,65 @@
+// Boundary owner: actual Unix-WebSocket TUI/control proxy and native JSON protocol.
+// Independent from router policy tests: catches attachment confusion, human-input contamination,
+// swallowed native requests, and permission overrides.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import WebSocket, { WebSocketServer } from 'ws';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Store } from '../dist/store.js';
+import { Router } from '../dist/router.js';
+import { Codex } from '../dist/codex.js';
+
+async function until(predicate) { for (let n = 0; n < 100; n++) { const result = predicate(); if (result) return result; await sleep(10); } throw new Error('condition timed out'); }
+test('native Codex proxy: exact visible binding, idle submission, human ownership and disconnect', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/px-'));
+  const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
+  const upstream = createServer(); const wss = new WebSocketServer({ server: upstream });
+  let native, submitted, turn = 0, busy = false; const nativeCalls = [];
+  const emit = (method, params, id) => native.send(JSON.stringify({ method, params, ...(id !== undefined ? { id } : {}) }));
+  wss.on('connection', ws => {
+    native = ws;
+    ws.on('message', data => {
+      const m = JSON.parse(data.toString()); nativeCalls.push(m);
+      if (!m.method || m.id === undefined) return;
+      let result = {};
+      if (m.method === 'thread/start') result = { thread: { id: 'thread-one', cwd: dir, cliVersion: '0.162.1', ephemeral: false } };
+      if (m.method === 'thread/read') result = { thread: { id: 'thread-one', status: { type: busy ? 'active' : 'idle' } } };
+      if (m.method === 'turn/start') { submitted = m; result = { turn: { id: `native-turn-${++turn}` } }; }
+      ws.send(JSON.stringify({ id: m.id, result }));
+    });
+  });
+  await new Promise(r => upstream.listen(join(dir, 'up.sock'), r));
+  const proxy = new Codex(store, router, join(dir, 'proxy.sock'), join(dir, 'up.sock'));
+  await proxy.start(); router.adapters.set('codex', proxy);
+  const client = new WebSocket(`ws+unix://${join(dir, 'proxy.sock')}:/`);
+  const received = []; client.on('message', data => received.push(JSON.parse(data.toString())));
+  await new Promise((r, j) => { client.once('open', r); client.once('error', j); });
+  t.after(async () => { client.terminate(); await proxy.close(); for (const c of wss.clients) c.terminate(); wss.close(); await new Promise(r => upstream.close(r)); store.close(); await rm(dir, { recursive: true }); });
+  client.send(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'real-tui-contract' } } }));
+  await until(() => received.find(m => m.id === 1));
+  client.send(JSON.stringify({ id: 2, method: 'thread/start', params: {} }));
+  const target = await until(() => store.endpoints().find(e => e.native === 'thread-one' && e.joined));
+  const sender = store.join({ native: 'other', name: 'other', harness: 'codex', cwd: dir, binding: 'other', seen: Date.now() });
+  const request = router.send(sender.id, 'req', { to: target.id, kind: 'request', body: 'review' });
+  busy = true; await router.tick(); assert.equal(store.message(request.id).state, 'queued'); assert.equal(submitted, undefined);
+  busy = false; await router.tick(); assert.equal(store.message(request.id).state, 'delivered');
+  assert.deepEqual(Object.keys(submitted.params).sort(), ['input', 'threadId']);
+  assert.equal(submitted.params.threadId, 'thread-one');
+  emit('item/commandExecution/requestApproval', { threadId: 'thread-one', turnId: 'native-turn-1' }, 'approval-1');
+  await until(() => received.find(m => m.id === 'approval-1'));
+  assert.equal(nativeCalls.some(m => m.id === 'approval-1'), false);
+  client.send(JSON.stringify({ id: 'approval-1', result: { decision: 'decline' } }));
+  await until(() => nativeCalls.find(m => m.id === 'approval-1'));
+  client.send(JSON.stringify({ id: 3, method: 'turn/steer', params: { threadId: 'thread-one', expectedTurnId: 'native-turn-1', input: [{ type: 'text', text: 'human input' }] } }));
+  await until(() => nativeCalls.find(m => m.id === 3));
+  emit('item/completed', { threadId: 'thread-one', turnId: 'native-turn-1', item: { type: 'agentMessage', text: 'unrelated human output', phase: 'final_answer' } });
+  emit('turn/completed', { threadId: 'thread-one', turn: { id: 'native-turn-1', status: 'completed' } });
+  await sleep(20); proxy.flush();
+  assert.equal(store.message(request.id).request_state, 'open'); assert.equal(store.messages().length, 1);
+  client.close(); await until(() => !store.endpoint(target.id).joined);
+  assert.equal(store.endpoint(sender.id).joined, true);
+});

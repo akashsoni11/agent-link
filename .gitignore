@@ -4,6 +4,7 @@ dist/
 .build/schema/
 .build/runtime/
 .build/live/
+.build/live-grok/
 .build/lanes/
 .pi/subagents/
 *.sqlite*
