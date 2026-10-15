@@ -2,13 +2,14 @@
 - none
 
 ## Limitations
-- README.md:11 still says the acceptance matrix is incomplete, contradicting the completed-status claim above it.
-- test/stubs.test.mjs:54 has trailing whitespace (`git diff --check` reports it).
+- none
 
 ## Checked
-- Reviewed all changed production TypeScript, acceptance scripts, and relevant tests.
-- Compared the change and BRIEF.md against commit `95e7a65243f09adfecfeecd109bb4d480fa655b0`.
-- Inspected recorded passing checks for `check:ex1` through `check:ex6`.
-- Ran read-only `git status`, `git log`, `git diff --check`, and baseline tree inspection.
+- Reviewed all changes from `d277c1d1a4eb5c49aeb6a2e2327d46a0a76b1a87` through `HEAD` against the five success examples, constraints, and exclusions.
+- Inspected socket handling, durable migrations/cursors/events, subscriptions, resolution/audit behavior, native diagnostics, CLI compatibility, and demo boundaries.
+- Reviewed the new owner API tests under the test-audit guidance; they exercise real socket/storage boundaries.
+- Verified `node --check scripts/demo-owner.mjs`, `node --check test/owner-api.test.mjs`, and `git diff --check` pass.
+- Confirmed the supplied check table reports all five example checks and the full test suite passing.
+- Observed pre-existing/unrelated working-tree state: deleted `.build/review.md`.
 
 VERDICT: PASS
