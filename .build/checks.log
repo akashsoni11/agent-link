@@ -113,3 +113,10 @@
 2026-10-15T12:09:42Z	test	0	4	npm test
 2026-10-15T12:09:46Z	integration-syntax	0	0	bash -c for\ path\ in\ scripts/\*.mjs\ test/\*.mjs\;\ do\ node\ --check\ \"\$path\"\ \|\|\ exit\;\ done
 2026-10-15T12:09:46Z	whitespace	0	0	git diff --check
+2026-10-15T12:16:06Z	ex2	0	1	npm run check:ex2
+2026-10-15T12:16:07Z	test	0	4	npm test
+2026-10-15T12:16:11Z	delivery-whitespace	0	0	git diff --check 95e7a65
+2026-10-15T12:19:44Z	finish-report	1	0	node --input-type=module -e import\{readFileSync\}from\"node:fs\"\;import\ assert\ from\"node:assert/strict\"\;const\ b=readFileSync\(\"BRIEF.md\"\,\"utf8\"\)\,r=readFileSync\(\".build/live/final-checks.md\"\,\"utf8\"\)\;const\ actual=b.slice\(b.indexOf\(\"\|\ Check\ \|\ Result\ \|\ Exit\ \|\"\)\,b.indexOf\(\"\\n###\ Example\ changes\ since\ the\ brief\"\)\)\;assert.equal\(actual.trim\(\)\,r.trim\(\)\)\;console.log\(\"Finish\ report\ reproduces\ the\ generated\ check\ table\ verbatim.\"\)\;
+2026-10-15T12:20:26Z	finish-report	0	0	node --input-type=module -e import\{readFileSync\}from\"node:fs\"\;import\ assert\ from\"node:assert/strict\"\;const\ b=readFileSync\(\"BRIEF.md\"\,\"utf8\"\)\,r=readFileSync\(\".build/live/final-checks.md\"\,\"utf8\"\)\;const\ actual=b.slice\(b.indexOf\(\"\|\ Check\ \|\ Result\ \|\ Exit\ \|\"\)\,b.indexOf\(\"\\n###\ Example\ changes\ since\ the\ brief\"\)\)\;assert.equal\(actual.trim\(\)\,r.trim\(\)\)\;console.log\(\"Finish\ report\ reproduces\ the\ generated\ check\ table\ verbatim.\"\)\;
+2026-10-15T12:20:26Z	delivery-whitespace	2	0	git diff --check 95e7a65
+2026-10-15T12:20:51Z	delivery-whitespace	0	0	git diff --check 95e7a65

@@ -51,7 +51,7 @@ test('native stubs: two real anchors, sender validation, markers and ownership-s
   for (const e of anchors) { assert.equal(processStart(e.pid), e.procStart); assert.equal((await lstat(e.messagingSocketPath)).mode & 0o077, 0); }
   const frame = (from, msg_id, body) => ({ msgV: 1, type: 'user', msg_id, from,
     message: { role: 'user', content: envelope(body, from, 'claimed name') } });
-  await writeFrame(stubs.socket(a.id), frame(`uds:${peerSocket}`, 'native-call', '[agent-link request]\nPlease review')); 
+  await writeFrame(stubs.socket(a.id), frame(`uds:${peerSocket}`, 'native-call', '[agent-link request]\nPlease review'));
   await sleep(30);
   const request = store.messages()[0];
   assert.equal(request.from_id, store.endpoints().find(e => e.native === 'native-pi-test').id);

@@ -8,8 +8,8 @@ It does **not** wrap the TUIs or inject keystrokes. Sessions keep their own appr
 
 See [acceptance evidence and limits](docs/findings-2026-10-15-acceptance.md). This is a single-user
 local bridge, not a sandbox or a secure boundary between agents.
-The build has local protocol/recovery tests and live slices, not a completed acceptance matrix.
-[`BRIEF.md`](BRIEF.md) tracks integration and remaining checks; see [Validation](#validation).
+The completed matrix is separate from the local protocol/recovery tests and earlier live slices.
+[`BRIEF.md`](BRIEF.md) records the checks and delivery review; see [Validation](#validation).
 
 ## Prerequisites
 
