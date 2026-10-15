@@ -1,0 +1,45 @@
+// Boundary owner: the real packaged daemon/CLI process and SQLite persistence.
+// Catches broken executable paths, IPC framing, concurrent-daemon recovery and persistent pause.
+// Router tests cannot catch these process/transport failures. No test-only production switches.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+const node = process.execPath;
+
+test('CLI: daemon status, list, pause/resume and clean restart use owner-controlled state', async t => {
+  mkdirSync('.build/runtime', { recursive: true, mode: 0o700 });
+  const state = mkdtempSync(resolve('.build/runtime/cli-'));
+  const env = { ...process.env, AGENT_LINK_STATE: state };
+  const start = () => spawn(node, ['dist/daemon.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let daemon = start(); let stderr = '';
+  const attach = child => { child.stdout.resume(); child.stderr.on('data', data => { stderr += data; }); };
+  attach(daemon);
+  const cli = (...args) => JSON.parse(execFileSync(node, ['dist/cli.js', ...args], { env, encoding: 'utf8' }));
+  const wait = async () => {
+    for (let n = 0; n < 100; n++) {
+      try { return cli('status'); } catch { await sleep(30); }
+    }
+    throw new Error(`daemon did not start: ${stderr}`);
+  };
+  const stop = async () => {
+    daemon.kill('SIGTERM');
+    await new Promise(resolve => daemon.once('exit', resolve));
+  };
+  t.after(async () => {
+    if (daemon.exitCode === null && daemon.signalCode === null) await stop();
+    rmSync(state, { recursive: true });
+  });
+  assert.equal((await wait()).paused, false);
+  assert.deepEqual(cli('list'), []);
+  assert.deepEqual(cli('trace'), []);
+  assert.equal(cli('pause').paused, true);
+  const second = start(); attach(second);
+  assert.equal(await new Promise(resolve => second.once('exit', resolve)), 1);
+  assert.equal(cli('status').paused, true);
+  await stop(); daemon = start(); attach(daemon);
+  assert.equal((await wait()).paused, true);
+  assert.equal(cli('resume').paused, false);
+});

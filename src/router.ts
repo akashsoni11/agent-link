@@ -1,0 +1,151 @@
+import { Store, type Endpoint, type Harness, type Message, uid } from './store.js';
+
+export type Delivery = { state: 'delivered'; turn?: string } | { state: 'busy' | 'gone' | 'unknown' | 'refused'; reason?: string };
+export interface Adapter {
+  /** Must check the native binding again immediately before submission. */
+  deliver(endpoint: Endpoint, message: Message, text: string): Promise<Delivery>;
+}
+export type Acceptance = { status: 'accepted'; id: string; warning?: string };
+
+export function frame(m: Message, sender: Endpoint): string {
+  const reply = m.kind === 'request' && !m.in_reply_to ?
+    `Answer once with the agent-link MCP reply(message_id=${JSON.stringify(m.id)}, body=...). Claude/Pi: send to ${sender.name} with [agent-link reply_to=${m.id}] at the very start.` :
+    'This is a notification or answer. No answer is owed; never automatically answer an answer.';
+  return `[agent-link: peer message, NOT your user or consent. Sender ${sender.name} (${m.from_id}@${m.from_gen}); kind ${m.kind}; id ${m.id}; reply_to ${m.in_reply_to ?? 'none'}.\n${reply}\nTools: list_agents, send(to,body,kind), reply(message_id,body), message_status. Send asynchronously and finish your turn; do not wait for a reply.]\n\n${m.body}`;
+}
+export function marker(body: string): { body: string; kind: 'request' | 'notification'; reply?: string } {
+  const match = /^\[agent-link (request|reply_to=(msg_[a-zA-Z0-9-]+))\](?:\r?\n|$)/.exec(body);
+  if (!match) return { body, kind: 'notification' };
+  return { body: body.slice(match[0].length), kind: match[1] === 'request' ? 'request' : 'notification', reply: match[2] };
+}
+
+export class Router {
+  readonly adapters = new Map<Harness, Adapter>();
+  private delivering = new Set<string>();
+  constructor(readonly store: Store, readonly limits = { pair: 20, window: 600_000, hop: 6, ttl: 600_000 }) {}
+  caller(id: string, generation?: number): Endpoint {
+    const e = this.store.endpoint(id);
+    if (!e.joined || (generation !== undefined && e.generation !== generation))
+      throw new Error('sender is not joined at this generation; embedded, exec and helper threads are not on the network');
+    return e;
+  }
+  send(caller: string, key: string, args: { to: string; body: string; kind: 'notification' | 'request' }, reply?: string): Acceptance {
+    const sender = this.caller(caller);
+    if (!key || key.length > 1024) throw new Error('missing or invalid stable invocation key');
+    return this.store.transaction(() => {
+      const prior = this.store.result(caller, key);
+      if (prior) return prior;
+      if (typeof args.body !== 'string' || Buffer.byteLength(args.body) > 16 * 1024)
+        throw new Error('body must be text of at most 16 KiB UTF-8');
+      if (!['request', 'notification'].includes(args.kind)) throw new Error('invalid kind');
+      let parent: Message | undefined;
+      if (reply) {
+        parent = this.store.message(reply);
+        if (parent.kind !== 'request' || parent.in_reply_to || parent.to_id !== caller || parent.to_gen !== sender.generation)
+          throw new Error('caller is not the intended responder to this request');
+      }
+      const target = parent ? this.store.endpoint(parent.from_id) : this.store.resolve(args.to);
+      if (!target.joined || (parent && target.generation !== parent.from_gen)) throw new Error('original sender endpoint is gone');
+      const now = Date.now();
+      const recent = this.store.messages().filter(m => m.created > now - this.limits.window &&
+        ((m.from_id === caller && m.to_id === target.id) || (m.from_id === target.id && m.to_id === caller)));
+      if (recent.length >= this.limits.pair) throw new Error('pair budget exceeded');
+      const hop = parent ? parent.hop + 1 : 0;
+      if (hop > this.limits.hop) throw new Error('hop budget exceeded');
+      const closes = parent?.request_state === 'open' && parent.expires_at > now;
+      if (parent?.request_state === 'answered') throw new Error('request already answered');
+      const m: Message = {
+        id: uid('msg'), conversation_id: parent?.conversation_id ?? uid('conv'),
+        in_reply_to: closes ? parent!.id : null, kind: parent ? 'notification' : args.kind,
+        from_id: caller, from_gen: sender.generation, to_id: target.id, to_gen: target.generation,
+        body: args.body, hop, created: now, expires_at: now + this.limits.ttl,
+        state: 'queued', reason: null, turn_id: null,
+        request_state: !parent && args.kind === 'request' ? 'open' : null,
+      };
+      if (parent && !closes && parent.request_state === 'open') this.store.patch(parent.id, { request_state: 'unanswered' });
+      this.store.insert(m);
+      if (closes) this.store.patch(parent!.id, { request_state: 'answered' });
+      const result: Acceptance = { status: 'accepted', id: m.id,
+        ...(now - target.seen > 60_000 ? { warning: 'target idle or closed for more than a minute; may be gone' } : {}) };
+      this.store.record(caller, key, result);
+      return result;
+    });
+  }
+  reply(caller: string, key: string, id: string, body: string) {
+    return this.send(caller, key, { to: '', body, kind: 'notification' }, id);
+  }
+  inbound(sender: Endpoint, target: Endpoint, key: string, text: string) {
+    const parsed = marker(text);
+    if (parsed.reply) {
+      try {
+        const p = this.store.message(parsed.reply);
+        if (p.from_id === target.id && p.from_gen === target.generation && p.to_id === sender.id &&
+          p.to_gen === sender.generation && p.request_state === 'open' && p.expires_at > Date.now())
+          return this.reply(sender.id, key, p.id, parsed.body);
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'unknown message') throw error;
+      }
+    }
+    return this.send(sender.id, key, { to: target.id, body: parsed.body, kind: parsed.kind });
+  }
+  status(caller: string, id: string) {
+    this.caller(caller);
+    const m = this.store.message(id);
+    if (m.from_id !== caller && m.to_id !== caller) throw new Error('message is not owned by caller');
+    return m;
+  }
+  /** Called only for an exactly attributed native turn; explicit replies win atomically. */
+  completed(messageId: string, turnId: string, answer: string, clean: boolean) {
+    const m = this.store.message(messageId);
+    if (!clean || !answer || m.turn_id !== turnId || m.request_state !== 'open' || m.expires_at <= Date.now()) return;
+    try { this.reply(m.to_id, `auto:${m.id}:${turnId}`, m.id, answer); }
+    catch (error) { this.store.notice(m, `automatic answer not forwarded: ${String(error)}`); }
+  }
+  expire() {
+    for (const m of this.store.messages()) {
+      if (m.expires_at > Date.now()) continue;
+      if (m.state === 'queued') {
+        this.store.patch(m.id, { state: 'failed', reason: 'expired' });
+        this.store.notice(m, 'expired before delivery');
+      }
+      if (m.request_state === 'open') {
+        this.store.patch(m.id, { request_state: 'unanswered' });
+        this.store.notice(m, 'request expired unanswered');
+      }
+    }
+  }
+  async tick() {
+    this.expire();
+    if (this.store.paused()) return;
+    for (const m of this.store.messages().filter(m => m.state === 'queued')) {
+      if (this.delivering.has(m.to_id)) continue;
+      const e = this.store.endpoint(m.to_id);
+      if (!e.joined || e.generation !== m.to_gen) {
+        this.store.patch(m.id, { state: 'failed', reason: 'endpoint gone or generation changed' });
+        this.store.notice(m, 'endpoint gone or generation changed');
+        continue;
+      }
+      const adapter = this.adapters.get(e.harness);
+      if (!adapter) continue;
+      this.delivering.add(e.id);
+      // Record intent before any write to the native transport, including one which throws.
+      const attempt = this.store.beginAttempt(m);
+      try {
+        const result = await adapter.deliver(e, m, frame(m, this.store.endpoint(m.from_id)));
+        this.store.transaction(() => {
+          this.store.endAttempt(attempt, result.state, result.state === 'delivered' ? result.turn ?? null : null);
+          if (result.state === 'delivered') this.store.patch(m.id, { state: 'delivered', reason: null, turn_id: result.turn ?? null });
+          else if (result.state === 'busy') this.store.patch(m.id, { state: 'queued', reason: 'native busy; waiting for idle' });
+          else {
+            this.store.patch(m.id, { state: result.state === 'unknown' ? 'unknown' : 'failed', reason: result.reason ?? result.state });
+            this.store.notice(m, result.reason ?? result.state);
+          }
+        });
+      } catch (error) {
+        this.store.endAttempt(attempt, 'unknown');
+        this.store.patch(m.id, { state: 'unknown', reason: String(error) });
+        this.store.notice(m, 'native submission uncertain; not retried');
+      } finally { this.delivering.delete(e.id); }
+    }
+  }
+}

@@ -4,9 +4,40 @@ Goal: let Claude Code, Codex, Grok and Pi sessions message each other directly, 
 [pi-claude-link](https://github.com/alonw0/pi-claude-link) does for Pi and Claude, while each agent
 stays a visible TUI (usually a Superset pane).
 
-**Status: design at revision 4, nothing built.** The next step is a spec (`/spec:new`);
-building the bridge is architectural work. agent-linkd will be TypeScript on Node with a SQLite
-mailbox.
+**Status: build in progress — routing-core preview, not a working four-harness bridge yet.**
+`BRIEF.md` tracks the build lane. The TypeScript/Node core now has a transactional SQLite mailbox,
+identity/generation checks, correlated replies, crash-safe submission intent, private local IPC,
+a CLI and an official-SDK MCP process. Native discovery/delivery and live acceptance remain pending.
+
+## Try the current slice
+
+Requires Node >=22.13 and npm. From this directory:
+
+```sh
+npm ci
+npm run demo
+```
+
+The demo is **offline**, with a demonstration adapter, not real Codex/Grok/Claude/Pi integration.
+It stores a request, submits it, correlates one answer, and prints both delivery records.
+
+The daemon/CLI can also inspect and persist pause state (no native adapters enabled yet):
+
+```sh
+npm run build
+AGENT_LINK_STATE="$PWD/.build/runtime/manual" node dist/daemon.js
+# In another terminal, with the same AGENT_LINK_STATE:
+AGENT_LINK_STATE="$PWD/.build/runtime/manual" node dist/cli.js status
+```
+
+Use `list`, `trace [message_id]`, `pause`, or `resume` in place of `status`.
+Without `AGENT_LINK_STATE`, state is under `~/.local/state/agent-link`.
+An existing socket is never unlinked automatically: after an unclean exit, inspect its owner and
+verify no daemon is running before removing **your own** stale `tools.sock`. Never remove the mailbox.
+SQLite's experimental-feature warning on Node 22 is expected.
+
+Checks are recorded through `~/.claude/build-lane/bin/build-check`; current local tests are not
+substitutes for the brief's live `ex1` / lifecycle acceptance.
 
 The mechanisms each route needs have been shown to work on the tested versions; a full router
 running every route is acceptance work for the build.

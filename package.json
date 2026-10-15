@@ -1,0 +1,13 @@
+{
+  "name": "agent-link", "version": "0.1.0", "private": true, "type": "module",
+  "description": "Durable local messaging between visible coding-agent sessions",
+  "engines": { "node": ">=22.13" },
+  "bin": { "agent-link": "dist/cli.js", "agent-linkd": "dist/daemon.js", "agent-link-mcp": "dist/mcp.js" },
+  "scripts": {
+    "build": "tsc", "start": "node dist/daemon.js", "cli": "node dist/cli.js",
+    "demo": "npm run build && node scripts/demo.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "@modelcontextprotocol/sdk": "^1.25.0", "ws": "^8.18.3", "zod": "^3.25.0" },
+  "devDependencies": { "typescript": "^5.9.0", "@types/node": "^22.19.0", "@types/ws": "^8.18.0" }
+}

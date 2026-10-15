@@ -1,2 +1,14 @@
 # time	name	exit	seconds	cmd
 2026-10-15T08:31:00Z	prereq-codex-remote-meta	0	0	python3 -I spikes/verify_remote_meta.py spikes/evidence/2026-10-15-remote-meta-probe.jsonl
+2026-10-15T08:38:34Z	build	0	1	npm run build
+2026-10-15T08:38:35Z	core	1	0	node --test test/router.test.mjs
+2026-10-15T08:40:29Z	build	0	0	npm run build
+2026-10-15T08:40:29Z	core	0	0	node --test test/router.test.mjs
+2026-10-15T08:42:47Z	build	2	0	npm run build
+2026-10-15T08:42:58Z	build	0	1	npm run build
+2026-10-15T08:42:59Z	demo	0	1	npm run demo
+2026-10-15T08:43:00Z	core	0	0	node --test test/router.test.mjs
+2026-10-15T08:44:42Z	cli	0	0	node --test test/cli.test.mjs
+2026-10-15T08:43:52Z	codex-lifetime	0	73	node scripts/probe-codex-lifetime.mjs
+2026-10-15T08:45:44Z	tests	0	1	npm test
+2026-10-15T08:45:45Z	whitespace	0	0	git diff --check

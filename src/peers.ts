@@ -1,0 +1,88 @@
+// Claude peer wire format derived from pi-claude-link (MIT); see THIRD_PARTY.md.
+import { readdir, readFile, lstat } from 'node:fs/promises';
+import { join, dirname, resolve } from 'node:path';
+import { connect } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { Store, type Endpoint, type Message } from './store.js';
+import type { Adapter, Delivery } from './router.js';
+
+export type Peer = { pid: number; sessionId: string; name: string; cwd: string; sock: string; procStart: string; harness: 'pi' | 'claude'; status: string };
+export function processStart(pid: number): string | undefined {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return;
+  try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).trim() || undefined; }
+  catch { return; }
+}
+export async function socketAlive(socket: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const c = connect(socket);
+    const done = (result: boolean) => { c.destroy(); resolve(result); };
+    c.setTimeout(300, () => done(false)); c.on('error', () => done(false)); c.on('connect', () => done(true));
+  });
+}
+export async function scanPeers(registry: string, allowedDirs: string[]): Promise<Peer[]> {
+  const rows: Peer[] = [];
+  for (const file of await readdir(registry).catch(() => [])) {
+    if (!/^\d+\.json$/.test(file)) continue;
+    try {
+      const f = join(registry, file); const stat = await lstat(f);
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022)) continue;
+      const e = JSON.parse(await readFile(f, 'utf8'));
+      if (String(e.pid) !== file.slice(0, -5) || !e.sessionId || e.peerProtocol !== 1 || e.entrypoint === 'agent-link') continue;
+      const sock = e.messagingSocketPath;
+      if (typeof sock !== 'string' || !allowedDirs.map(resolveDir => resolve(resolveDir)).includes(dirname(resolve(sock)))) continue;
+      const s = await lstat(sock);
+      if (!s.isSocket() || s.uid !== process.getuid?.() || (s.mode & 0o077)) continue;
+      const start = processStart(e.pid);
+      if (!start || (e.procStart && start !== e.procStart) || !(await socketAlive(sock))) continue;
+      rows.push({ pid: e.pid, sessionId: e.sessionId, name: e.name ?? `pid-${e.pid}`, cwd: e.cwd ?? '?', sock,
+        procStart: start, harness: e.entrypoint === 'pi' ? 'pi' : 'claude', status: e.status ?? 'unknown' });
+    } catch { /* invalid, stale or concurrently replaced entry: never use it */ }
+  }
+  return rows;
+}
+export function envelope(body: string, from: string, name: string) {
+  const escaped = body.replace(/<\/(?=cross-session-message(?:[>\s/]|$))/gi, '<\\/');
+  return `<cross-session-message from="${from.replace(/["<>]/g, '')}" from-name="${name.replace(/["<>]/g, '')}">\n${escaped}\n</cross-session-message>`;
+}
+export function stripEnvelope(content: string): string {
+  const m = /^<cross-session-message(?:\s+[a-z-]+="[^"]*")*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(content);
+  return m ? m[1].replace(/<\\\/(?=cross-session-message(?:[>\s/]|$))/gi, '</') : content;
+}
+export function writeFrame(socket: string, frame: unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const c = connect(socket);
+    c.setTimeout(5000, () => c.destroy(new Error('peer socket timeout; submission may be unknown')));
+    c.on('error', reject); c.on('connect', () => c.end(JSON.stringify(frame) + '\n'));
+    c.on('close', hadError => { if (!hadError) resolve(); });
+  });
+}
+export class Peers implements Adapter {
+  rows: Peer[] = [];
+  constructor(readonly store: Store, readonly registry: string, readonly dirs: string[], readonly senderSocket: (id: string) => string | undefined) {}
+  async refresh() {
+    this.rows = await scanPeers(this.registry, this.dirs);
+    const joined = new Set<string>();
+    for (const p of this.rows) {
+      const old = this.store.endpoints().find(e => e.harness === p.harness && e.native === p.sessionId);
+      const binding = `${p.pid}:${p.procStart}:${p.sock}`;
+      const e = this.store.join({ native: p.sessionId, harness: p.harness, name: p.name, cwd: p.cwd,
+        binding, seen: p.status === 'idle' && old?.binding === binding ? old.seen : Date.now() });
+      joined.add(e.id);
+    }
+    for (const e of this.store.endpoints()) if ((e.harness === 'claude' || e.harness === 'pi') && !joined.has(e.id)) this.store.leave(e.id);
+  }
+  async deliver(e: Endpoint, m: Message, text: string): Promise<Delivery> {
+    // Discovery is repeated before using the stored address; names are not re-resolved.
+    const rows = await scanPeers(this.registry, this.dirs);
+    const p = rows.find(p => p.sessionId === e.native && `${p.pid}:${p.procStart}:${p.sock}` === e.binding);
+    if (!p) return { state: 'gone', reason: 'native peer binding is no longer live' };
+    const sender = this.store.endpoint(m.from_id);
+    const socket = this.senderSocket(sender.id);
+    if (!socket) return { state: 'refused', reason: 'sender has no live peer stub' };
+    await writeFrame(p.sock, { msgV: 1, msg_id: m.id, type: 'user', priority: 'next', from: `uds:${socket}`,
+      message: { role: 'user', content: envelope(text, `uds:${socket}`, sender.name) } });
+    // Socket submission only. Never claim the model read or acted on this message.
+    return { state: 'delivered' };
+  }
+}

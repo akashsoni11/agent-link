@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { ServerRequest, ServerNotification } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { call } from './ipc.js';
+import { toolSocket } from './paths.js';
+
+const server = new McpServer({ name: 'agent-link', version: '0.1.0' });
+const schemas = {
+  list_agents: { filter: z.string().optional() },
+  send: { to: z.string(), body: z.string(), kind: z.enum(['notification', 'request']) },
+  reply: { message_id: z.string(), body: z.string() },
+  message_status: { message_id: z.string() },
+};
+const descriptions = {
+  list_agents: 'List joined agents. Tools refuse sessions not joined to the shared daemon/leader.',
+  send: 'Store a peer notification or request. Accepted means stored, not acted on. Finish your turn; do not wait for a reply.',
+  reply: 'Answer one request addressed to your exact session. Other requests cannot be closed by this call.',
+  message_status: 'Read delivery and request state for a message you sent or received.',
+};
+for (const name of Object.keys(schemas) as (keyof typeof schemas)[]) {
+  server.registerTool(name, { description: descriptions[name], inputSchema: schemas[name] }, async (args: Record<string, unknown>, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => {
+    // Harness identity is only from SDK top-level request metadata, never args._meta.
+    // Retain one invocation key throughout reconnect retries, independent of JSON-RPC request id.
+    const meta = extra._meta ?? {};
+    const invocation = randomUUID();
+    const request = { method: 'tool', tool: name, args, meta, invocation, pid: process.pid };
+    const deadline = Date.now() + 20_000;
+    let last: unknown;
+    while (Date.now() < deadline && !extra.signal.aborted) {
+      try {
+        const result = await call(toolSocket(), request, Math.min(3000, deadline - Date.now()));
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
+      } catch (error) {
+        last = error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ECONNREFUSED' && code !== 'ECONNRESET' && !String(error).includes('without a result')) break;
+        await sleep(250);
+      }
+    }
+    return { isError: true, content: [{ type: 'text' as const, text: `agent-link call failed visibly (may have been stored; retry retains the harness callId): ${String(last ?? 'cancelled')}` }] };
+  });
+}
+await server.connect(new StdioServerTransport());

@@ -1,0 +1,126 @@
+// Owners: observable routing, persistence and correlation at the public Router/Store boundary.
+// Credible failures: name-first routing, transaction gaps, generation drift and reply races.
+// No adapter/transport assertions here; those have separate boundary owners.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../dist/store.js';
+import { Router } from '../dist/router.js';
+
+function setup(t, limits) {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-link-test-'));
+  let store = new Store(join(dir, 'mail.sqlite'));
+  t.after(() => { store.close(); rmSync(dir, { recursive: true }); });
+  const router = new Router(store, limits);
+  const peer = (native, name = native, binding = native) => store.join({ native, name, binding, harness: 'codex', cwd: '/same', seen: Date.now() });
+  const a = peer('a'), b = peer('b');
+  return { get store() { return store; }, router, peer, a, b, restart() {
+    store.close(); store = new Store(join(dir, 'mail.sqlite')); return new Router(store, limits);
+  } };
+}
+const send = (r, a, b, key, kind = 'notification', body = 'identical') => r.send(a.id, key, { to: b.id, kind, body });
+
+test('identity: concurrent same-folder attribution, ambiguity, retries and sender admission', t => {
+  const f = setup(t); const { store, router: r, a, b } = f;
+  const c = f.peer('c', 'duplicate'), d = f.peer('d', 'duplicate');
+  assert.throws(() => r.send(a.id, 'amb', { to: 'duplicate', body: 'x', kind: 'notification' }), new RegExp(`${c.id}.*${d.id}`));
+  const one = send(r, a, b, 'same-call');
+  const two = send(r, b, a, 'same-call');
+  assert.deepEqual(send(r, a, b, 'same-call'), one);
+  assert.notEqual(one.id, two.id);
+  assert.equal(store.message(one.id).from_id, a.id);
+  assert.equal(store.message(two.id).from_id, b.id);
+  assert.equal(store.messages().length, 2);
+  store.leave(a.id);
+  assert.throws(() => send(r, a, b, 'new'), /not joined/);
+  assert.throws(() => send(r, { id: 'helper-thread' }, b, 'helper'), /unknown endpoint/);
+  assert.throws(() => r.status(b.id, 'not-a-message'), /unknown message/);
+  const outsider = f.peer('outsider');
+  assert.throws(() => r.status(outsider.id, one.id), /not owned/);
+  assert.throws(() => send(r, b, outsider, 'large', 'notification', 'é'.repeat(8193)), /16 KiB/);
+});
+
+test('correlation: out-of-order explicit answers win completion races; no answer-to-answer loop', t => {
+  const { router: r, store, a, b } = setup(t);
+  const one = send(r, a, b, 'one', 'request'), two = send(r, a, b, 'two', 'request');
+  store.patch(one.id, { state: 'delivered', turn_id: 'turn-one' });
+  store.patch(two.id, { state: 'delivered', turn_id: 'turn-two' });
+  const answer2 = r.reply(b.id, 'answer2', two.id, 'second first');
+  const answer1 = r.reply(b.id, 'answer1', one.id, 'first second');
+  r.completed(one.id, 'turn-one', 'duplicate auto', true);
+  r.completed(two.id, 'turn-two', 'duplicate auto', true);
+  assert.equal(store.messages().length, 4);
+  assert.equal(store.message(answer1.id).in_reply_to, one.id);
+  assert.equal(store.message(answer2.id).in_reply_to, two.id);
+  assert.throws(() => r.reply(a.id, 'wrong', one.id, 'spoof'), /intended responder/);
+  r.completed(answer1.id, 'whatever', 'ack', true);
+  assert.equal(store.messages().length, 4);
+  const three = send(r, a, b, 'three', 'request');
+  store.patch(three.id, { state: 'delivered', turn_id: 'turn-three' });
+  r.completed(three.id, 'unrelated', 'wrong turn', true);
+  r.completed(three.id, 'turn-three', 'human contaminated', false);
+  assert.equal(store.message(three.id).request_state, 'open');
+  r.completed(three.id, 'turn-three', 'clean answer', true);
+  assert.equal(store.message(three.id).request_state, 'answered');
+  const ack = r.inbound(b, a, 'pi-ack', 'Received: thanks');
+  assert.equal(store.message(ack.id).kind, 'notification');
+  const invalid = r.inbound(b, a, 'bad-marker', '[agent-link reply_to=msg_nonexistent]\ntext');
+  assert.equal(store.message(invalid.id).kind, 'notification');
+  assert.equal(store.message(invalid.id).in_reply_to, null);
+});
+
+test('recovery: durable acceptance replay, pre-submit attempt and unknown never retried', async t => {
+  const f = setup(t); const { a, b } = f;
+  const accepted = send(f.router, a, b, 'retry-after-crash', 'request');
+  let r = f.restart();
+  assert.deepEqual(send(r, a, b, 'retry-after-crash', 'request'), accepted);
+  assert.equal(f.store.messages().length, 1);
+  f.store.beginAttempt(f.store.message(accepted.id)); // crash at the durable intent boundary
+  r = f.restart();
+  let calls = 0;
+  r.adapters.set('codex', { async deliver() { calls++; return { state: 'delivered', turn: 'oops' }; } });
+  await r.tick(); await r.tick();
+  assert.equal(calls, 0);
+  assert.equal(f.store.message(accepted.id).state, 'unknown');
+  assert.equal(f.store.message(accepted.id).turn_id, null);
+});
+
+test('recovery: atomic rollback, endpoint generations, expiry and bounded conversation', async t => {
+  const f = setup(t, { pair: 3, window: 600000, hop: 1, ttl: 600000 });
+  const { router: r, store, a, b } = f;
+  assert.throws(() => r.send(a.id, 'invalid', { to: 'missing', kind: 'request', body: 'x' }), /no joined target/);
+  assert.equal(store.messages().length, 0);
+  assert.equal(store.result(a.id, 'invalid'), undefined);
+  const old = send(r, a, b, 'old', 'request');
+  store.leave(b.id); f.peer('b', 'b', 'replacement-binding');
+  let delivered = 0;
+  r.adapters.set('codex', { async deliver() { delivered++; return { state: 'delivered' }; } });
+  await r.tick();
+  assert.equal(store.message(old.id).state, 'failed');
+  assert.equal(delivered, 0);
+  const e = store.endpoint(b.id);
+  const recent = send(r, a, e, 'recent', 'request');
+  r.reply(e.id, 'answer', recent.id, 'answer');
+  assert.throws(() => send(r, a, e, 'over-budget'), /pair budget/);
+  const g = setup(t, { pair: 20, window: 600000, hop: 6, ttl: -1 });
+  const expired = send(g.router, g.a, g.b, 'expired', 'request');
+  g.router.expire();
+  assert.equal(g.store.message(expired.id).state, 'failed');
+  assert.equal(g.store.message(expired.id).request_state, 'unanswered');
+  assert.ok(g.store.db.prepare('SELECT * FROM notices WHERE message_id=?').all(expired.id).length);
+});
+
+test('delivery: native busy requeues, pause persists, other endpoints progress, failures stay unknown', async t => {
+  const f = setup(t); const { router: r, store, a, b } = f;
+  const m = send(r, a, b, 'one');
+  let busy = true;
+  r.adapters.set('codex', { async deliver() { if (busy) return { state: 'busy' }; throw new Error('transport lost after write'); } });
+  store.pause(true); await r.tick(); assert.equal(store.message(m.id).state, 'queued');
+  const r2 = f.restart(); assert.equal(f.store.paused(), true);
+  f.store.pause(false); r2.adapters.set('codex', r.adapters.get('codex'));
+  await r2.tick(); assert.equal(f.store.message(m.id).state, 'queued');
+  busy = false; await r2.tick(); assert.equal(f.store.message(m.id).state, 'unknown');
+  await r2.tick(); assert.equal(f.store.message(m.id).state, 'unknown');
+});

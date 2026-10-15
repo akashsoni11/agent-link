@@ -1,1 +1,7 @@
 .DS_Store
+node_modules/
+dist/
+.build/schema/
+.build/runtime/
+.build/live/
+*.sqlite*
