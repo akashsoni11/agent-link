@@ -113,10 +113,11 @@ Rules:
 
 - **Sessions join automatically.** Codex: every thread loaded in the shared daemon joins, except
   helper threads (ephemeral, `threadSource: "thread_title"`; each launch loads one). Grok: sessions
-  on a leader join through `session/list` and `session/load`, but `session/list` also returns old
-  sessions, so a Grok session joins only once a separate liveness check passes (still to be
+  on a leader join through `session/list` and `session/load`, but `session/list` is a history of
+  saved sessions, not live ones (30 sessions across 3 days with no Grok TUI running, no live or
+  status field), so a Grok session joins only once a separate liveness check passes (still to be
   determined).
-- **Joined is not proof of a live TUI.** A closed Codex TUI's thread stays loaded for about 15–45 s
+- **Joined is not proof of a live TUI.** A closed Codex TUI's thread stays loaded for about 40–62 s
   before it unloads. When a target has been idle or closed for more than a minute, `send` still
   accepts the message but tells the sender the target may be gone.
 - **Only joined sessions can use the tools.** The Codex MCP server is in the global config, so every
@@ -178,7 +179,7 @@ call when it can't.
 | Sender | How agent-linkd knows who it is |
 |---|---|
 | Claude, Pi | the stub socket fixes the *destination*; the sender is what the peer frame's `from` claims, checked against live registry entries but not authenticated |
-| Codex | the MCP call's `_meta` carries `callId` and `x-codex-turn-metadata` with `thread_id` and `turn_id`, set by Codex outside the model's tool arguments |
+| Codex | the MCP call's `_meta` carries `callId` and `x-codex-turn-metadata` with `thread_id` and `turn_id`, set by Codex outside the model's tool arguments (seen under `codex exec`; a `--remote` TUI on the daemon is untested) |
 | Grok | a per-session MCP server, attached through ACP `session/load`, carrying that session's token; other sessions on the same leader can't see it |
 
 The Claude/Pi limitation is accepted for a single-user local MVP (see
@@ -189,7 +190,8 @@ be told apart.
 
 Codex's MCP server entry sets `default_tools_approval_mode = "approve"`. Without it Codex holds every
 agent-link tool call for approval (`codex exec` refused outright: "MCP tool call requires approval,
-but approval policy is never"). The setting approves agent-link's own tools only.
+but approval policy is never"). The setting sits in the server's own table, so it approves
+agent-link's own tools only. It was tested as a `-c` override, not yet as a `config.toml` line.
 
 Version 1 drops Codex dynamic tools. Spike 2 showed they work, but they attach only when a thread is
 created, which forced the launcher to create the thread itself and run a setup turn before the TUI
@@ -414,6 +416,9 @@ sequenceDiagram
 ## Tools the models see
 
 Codex and Grok get four tools from the agent-link MCP server; Claude and Pi keep their native ones.
+Codex doesn't always put MCP tools in the model's initial tool list (in the `codex exec` test the
+model had to search for the tool), so the frame on every delivered message names the tools
+explicitly.
 
 | Tool | Does |
 |---|---|
@@ -511,16 +516,19 @@ design's policy and are not promoted into agent-linkd.
 | 5 | Stub registration | entries need a real live pid; made-up pids get deleted |
 | 6 | Pi → stub → Codex | works both ways; Pi's automatic replies loop without explicit correlation |
 
-Checked during the 2026-10-15 decision session:
+Checked during the 2026-10-15 decision session; details in
+[`findings-2026-10-15.md`](findings-2026-10-15.md):
 
 - A model-made MCP call in Codex carries `_meta` with `callId` and `x-codex-turn-metadata`
-  (`thread_id`, `turn_id`, …). Codex runs one MCP server process per thread.
-- Without `default_tools_approval_mode = "approve"`, Codex blocks MCP tool calls for approval.
+  (`thread_id`, `turn_id`, …), as a sibling of the model's `arguments`. Tested under `codex exec`.
+  Codex runs one MCP server process per thread.
+- Without `default_tools_approval_mode = "approve"`, Codex blocks MCP tool calls for approval
+  (tested as a `-c` override).
 - Superset's `codex` wrapper keeps Codex in embedded mode; the real binary attaches to the daemon.
 - `--remote unix://` fails when the daemon is down; `codex app-server daemon start` is idempotent.
   The zsh function was tested and its thread loaded in the daemon.
-- A closed TUI's thread stays loaded for about 15–45 s; each launch also loads an ephemeral
-  title-helper thread.
+- A closed TUI's thread stays loaded for about 40–62 s; each launch also loads an ephemeral
+  title-helper thread. Both show `status: idle`, so status doesn't say whether a window is attached.
 
 Still untested, for the build:
 
@@ -531,6 +539,12 @@ Still untested, for the build:
 - How to tell a live Grok session from an old one.
 - How the function should treat `resume` and `fork`.
 - Codex's MCP tool timeout, and what Codex does if the MCP server answers late.
+- Whether a model-made MCP call from a `--remote` TUI on the daemon carries the thread id in `_meta`
+  (only `codex exec` was tested). The Codex send route rests on it, so test it first.
+- Whether `default_tools_approval_mode = "approve"` works as a `config.toml` line (only the `-c`
+  override was tested).
+- Why a daemon auto-started by the real binary was gone minutes after its pane closed, while one
+  started with `codex app-server daemon start` stayed up.
 - The receipt status values Claude expects from a stub.
 - Grok approval prompts on a delivered turn, in an ask-first mode.
 
