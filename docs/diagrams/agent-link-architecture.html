@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>agent-link · Architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #eb6c36;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · agent-link design, revision 4</p>
+    <h1>One daemon joins Codex and Grok to Claude's messaging</h1>
+
+    <svg viewBox="0 0 1112 456" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="agent-link-architecture-title agent-link-architecture-desc">
+      <title id="agent-link-architecture-title">agent-link architecture</title>
+      <desc id="agent-link-architecture-desc">Architecture diagram showing Claude Code and Pi reaching Codex and Grok through the Claude peer registry and a single agent-linkd daemon whose router talks to each agent's own control protocol. Codex and Grok send through agent-link MCP server processes, one per Codex thread or Grok session, which forward to the tool endpoint inside agent-linkd.</desc>
+      <defs>
+        <marker id="arrow-bi" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        <marker id="arrow-one" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+      </defs>
+
+      <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+      <!-- Zone: agent-linkd (drawn before arrows and nodes) -->
+      <rect x="368" y="48" width="512" height="312" rx="8"
+            fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+      <rect x="540" y="52" width="168" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="624" y="61" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace"
+            text-anchor="middle" letter-spacing="0.14em">AGENT-LINKD · ONE PER MACHINE</text>
+
+      <!-- Arrows first (behind boxes) -->
+      <line x1="160" y1="168" x2="200" y2="168" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <line x1="336" y1="168" x2="384" y2="168" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <line x1="512" y1="168" x2="552" y2="168" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <line x1="688" y1="112" x2="736" y2="112" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <line x1="688" y1="224" x2="736" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <line x1="864" y1="112" x2="944" y2="112" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <line x1="864" y1="224" x2="944" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <line x1="944" y1="316" x2="688" y2="316" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-one)"/>
+      <line x1="620" y1="288" x2="620" y2="256" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-one)"/>
+      <path d="M 1072,112 H 1092 V 316 H 1072" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-one)"/>
+      <line x1="1072" y1="224" x2="1092" y2="224" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+
+      <!-- Arrow labels -->
+      <rect x="166" y="148" width="28" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="180" y="157" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SEND</text>
+
+      <rect x="344" y="148" width="32" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="360" y="157" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PEER</text>
+
+      <rect x="874" y="92" width="60" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="904" y="101" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TURN/START</text>
+
+      <rect x="890" y="204" width="28" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="904" y="213" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ACP</text>
+
+      <rect x="776" y="296" width="72" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="812" y="305" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SEND · REPLY</text>
+
+      <!-- Node: Claude · Pi (native peers) -->
+      <rect x="40" y="136" width="120" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="40" y="136" width="120" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+      <rect x="48" y="144" width="32" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+      <text x="64" y="153" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PEER</text>
+      <text x="100" y="172" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Claude · Pi</text>
+      <text x="100" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">inbox sockets</text>
+
+      <!-- Node: Peer registry (store) -->
+      <rect x="200" y="136" width="136" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="200" y="136" width="136" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="208" y="144" width="28" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+      <text x="222" y="153" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">REG</text>
+      <text x="268" y="172" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Peer registry</text>
+      <text x="268" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">claude · pi · stubs</text>
+
+      <!-- Node: Claude adapter -->
+      <rect x="384" y="136" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="384" y="136" width="128" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="392" y="144" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="408" y="153" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ADPT</text>
+      <text x="448" y="172" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Claude adapter</text>
+      <text x="448" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">serves the stubs</text>
+
+      <!-- Node: Router + mailbox (focal coral) -->
+      <rect x="552" y="80" width="136" height="176" rx="6" fill="#f5f5f5"/>
+      <rect x="552" y="80" width="136" height="176" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+      <rect x="560" y="88" width="32" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+      <text x="576" y="97" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+      <text x="620" y="152" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Router + mailbox</text>
+      <text x="620" y="172" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">identity · budgets</text>
+      <text x="620" y="188" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">reply rules · queues</text>
+      <text x="620" y="204" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SQLite mailbox</text>
+
+      <!-- Node: Codex adapter -->
+      <rect x="736" y="80" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="736" y="80" width="128" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="744" y="88" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="760" y="97" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ADPT</text>
+      <text x="800" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Codex adapter</text>
+      <text x="800" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">app-server client</text>
+
+      <!-- Node: Grok adapter -->
+      <rect x="736" y="192" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="736" y="192" width="128" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="744" y="200" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="760" y="209" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ADPT</text>
+      <text x="800" y="228" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Grok adapter</text>
+      <text x="800" y="244" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">ACP client</text>
+
+      <!-- Node: Codex daemon -->
+      <rect x="944" y="80" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="944" y="80" width="128" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+      <rect x="952" y="88" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+      <text x="968" y="97" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+      <text x="1008" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Codex daemon</text>
+      <text x="1008" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">app-server · TUI</text>
+
+      <!-- Node: Grok leader -->
+      <rect x="944" y="192" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="944" y="192" width="128" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+      <rect x="952" y="200" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+      <text x="968" y="209" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+      <text x="1008" y="228" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Grok leader</text>
+      <text x="1008" y="244" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">ACP · TUI</text>
+
+      <!-- Node: Tool endpoint -->
+      <rect x="552" y="288" width="136" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="552" y="288" width="136" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="560" y="296" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="576" y="305" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TOOL</text>
+      <text x="628" y="320" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Tool endpoint</text>
+      <text x="620" y="336" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">local socket</text>
+
+      <!-- Node: agent-link MCP servers -->
+      <rect x="944" y="288" width="128" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="944" y="288" width="128" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="952" y="296" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+      <text x="966" y="305" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
+      <text x="1018" y="320" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">MCP servers</text>
+      <text x="1008" y="336" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">per thread · session</text>
+
+      <!-- Legend strip -->
+      <line x1="40" y1="488" x2="1072" y2="488" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+      <text x="40" y="412" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+      <rect x="40" y="428" width="14" height="10" rx="2" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+      <text x="60" y="436" fill="#4f5d75" font-size="8" font-family="'Geist', sans-serif">Core</text>
+
+      <rect x="124" y="428" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="144" y="436" fill="#4f5d75" font-size="8" font-family="'Geist', sans-serif">Protocol adapter</text>
+
+      <rect x="264" y="428" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+      <text x="284" y="436" fill="#4f5d75" font-size="8" font-family="'Geist', sans-serif">Registry</text>
+
+      <rect x="364" y="428" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+      <text x="384" y="436" fill="#4f5d75" font-size="8" font-family="'Geist', sans-serif">Speaks Claude messaging natively</text>
+
+      <rect x="576" y="428" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+      <text x="596" y="436" fill="#4f5d75" font-size="8" font-family="'Geist', sans-serif">Own control protocol</text>
+
+      <line x1="736" y1="433" x2="764" y2="433" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#arrow-bi)" marker-end="url(#arrow-bi)"/>
+      <text x="772" y="436" fill="#4f5d75" font-size="8" font-family="'Geist', sans-serif">Two-way flow</text>
+
+      <line x1="852" y1="433" x2="880" y2="433" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-one)"/>
+      <text x="888" y="436" fill="#4f5d75" font-size="8" font-family="'Geist', sans-serif">Starts process</text>
+    </svg>
+  </div>
+</body>
+</html>
