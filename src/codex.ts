@@ -1,0 +1,190 @@
+import { createServer, type Server } from 'node:http';
+import { lstat, chmod } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import WebSocket, { WebSocketServer } from 'ws';
+import { Store, type Endpoint, type Message } from './store.js';
+import { Router, type Adapter, type Delivery } from './router.js';
+import { privateDirectory, removeOwnedSocket } from './ipc.js';
+import { NativeError } from './rpc.js';
+
+type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean };
+class Tunnel {
+  current?: string;
+  initialized = false;
+  pending = new Map<string, Pending>();
+  requests = new Map<string, string>();
+  owned?: Owned;
+  alive = true;
+  constructor(readonly downstream: WebSocket, readonly upstream: WebSocket, readonly owner: Codex) {}
+  call(method: string, params: unknown): Promise<any> {
+    const id = `agent-link:${randomUUID()}`;
+    return new Promise((resolve, reject) => {
+      if (!this.alive || this.upstream.readyState !== WebSocket.OPEN) { reject(new Error('TUI tunnel is disconnected')); return; }
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`native ${method} timed out; submission unknown`)); }, 30_000);
+      this.pending.set(id, { resolve, reject, timer });
+      this.upstream.send(JSON.stringify({ id, method, params }), error => {
+        if (error) { clearTimeout(timer); this.pending.delete(id); reject(error); }
+      });
+    });
+  }
+  close() {
+    if (!this.alive) return;
+    this.alive = false; this.owner.unbind(this);
+    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('TUI tunnel disconnected; native submission may be unknown')); }
+    this.pending.clear(); this.upstream.close(); this.downstream.close();
+  }
+  fromTUI(data: WebSocket.RawData, binary: boolean) {
+    try {
+      const m = JSON.parse(data.toString());
+      if (m.id !== undefined && m.method) this.requests.set(String(m.id), m.method);
+      if (m.method === 'thread/unsubscribe' && m.params?.threadId === this.current) this.owner.unbind(this);
+      if (/^turn\/(start|steer|interrupt)$/.test(m.method ?? '') && m.params?.threadId === this.current && this.owned)
+        this.owned.clean = false;
+    } catch { /* transparent forwarding: the native server validates its own protocol */ }
+    if (this.upstream.readyState === WebSocket.OPEN) this.upstream.send(data, { binary });
+  }
+  fromServer(data: WebSocket.RawData, binary: boolean) {
+    try {
+      const m = JSON.parse(data.toString());
+      const p = m.id !== undefined ? this.pending.get(String(m.id)) : undefined;
+      if (p && !m.method) {
+        clearTimeout(p.timer); this.pending.delete(String(m.id));
+        if (m.error) p.reject(new NativeError(m.error)); else p.resolve(m.result);
+        return; // only daemon-injected RPC responses are consumed; all native requests pass through
+      }
+      if (!m.method && m.id !== undefined) {
+        const method = this.requests.get(String(m.id)); this.requests.delete(String(m.id));
+        if (method === 'initialize' && !m.error) this.initialized = true;
+        if (['thread/start', 'thread/resume', 'thread/fork'].includes(method ?? '') && m.result?.thread)
+          this.owner.bind(this, m.result.thread);
+      }
+      this.owner.event(this, m);
+    } catch (error) { this.owner.diagnostic(String(error)); }
+    if (this.downstream.readyState === WebSocket.OPEN) this.downstream.send(data, { binary });
+  }
+}
+
+/** Native protocol proxy, not a TUI wrapper. A live TUI transport is the membership proof.
+ * Peer turns use that SAME native client, so approvals are routed normally and never answered here.
+ */
+export class Codex implements Adapter {
+  tunnels = new Set<Tunnel>();
+  private server?: Server;
+  private inode?: number;
+  private stopping = false;
+  private versions = new Set<string>();
+  constructor(readonly store: Store, readonly router: Router, readonly socket: string, readonly backend: string,
+    readonly diagnostic: (s: string) => void = console.error) {}
+  async start() {
+    await privateDirectory(dirname(this.socket));
+    if (await lstat(this.socket).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
+      throw new Error(`Codex proxy socket already exists: ${this.socket}`);
+    const server = createServer((_request, response) => { response.writeHead(400); response.end('WebSocket upgrade required'); });
+    const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+    server.on('upgrade', (request, socket, head) => {
+      if (this.stopping) { socket.destroy(); return; }
+      const upstream = new WebSocket(`ws+unix://${this.backend}:/`, { handshakeTimeout: 5000, maxPayload: 16 * 1024 * 1024 });
+      upstream.once('error', () => socket.destroy());
+      socket.on('error', () => upstream.terminate());
+      upstream.once('open', () => {
+        if (socket.destroyed) { upstream.close(); return; }
+        wss.handleUpgrade(request, socket, head, downstream => {
+          const tunnel = new Tunnel(downstream, upstream, this); this.tunnels.add(tunnel);
+          downstream.on('message', (data, binary) => tunnel.fromTUI(data, binary));
+          upstream.on('message', (data, binary) => tunnel.fromServer(data, binary));
+          for (const ws of [upstream, downstream]) {
+            ws.on('close', () => { tunnel.close(); this.tunnels.delete(tunnel); });
+            ws.on('error', () => { tunnel.close(); this.tunnels.delete(tunnel); });
+          }
+        });
+      });
+    });
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(this.socket, resolve); });
+    await chmod(this.socket, 0o600); this.inode = (await lstat(this.socket)).ino; this.server = server;
+  }
+  bind(t: Tunnel, thread: any) {
+    if (!t.initialized || !thread.id || thread.ephemeral || thread.threadSource === 'thread_title') return;
+    if (thread.cliVersion && !/^0\.162\./.test(thread.cliVersion)) {
+      this.versions.add(thread.cliVersion); this.diagnostic(`Codex ${thread.cliVersion} not validated; native joining refused`); return;
+    }
+    if (t.current !== thread.id) this.unbind(t);
+    t.current = thread.id;
+    const old = this.store.endpoints().find(e => e.harness === 'codex' && e.native === thread.id);
+    // The native id is never inferred from timing/cwd. A successful TUI RPC response names it.
+    this.store.join({ native: thread.id, harness: 'codex', name: thread.name || `codex-${thread.id.slice(-8)}`,
+      cwd: thread.cwd, binding: `${this.backend}:${thread.id}`, seen: old?.seen ?? Date.now() });
+  }
+  unbind(t: Tunnel) {
+    const previous = t.current; t.current = undefined;
+    if (t.owned) t.owned.clean = false;
+    if (previous && ![...this.tunnels].some(other => other !== t && other.alive && other.current === previous)) {
+      const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === previous);
+      if (e) this.store.leave(e.id);
+    }
+  }
+  event(t: Tunnel, event: any) {
+    const p = event.params ?? {}; const owned = t.owned;
+    if (!owned) return;
+    if (p.threadId && p.threadId !== t.current) return;
+    // Approval requests are forwarded untouched. The daemon records attention, never consent.
+    if (event.id !== undefined && /requestApproval|requestUserInput|elicitation/.test(event.method ?? '')) {
+      this.store.notice(this.store.message(owned.message), `waiting on human/native request: ${event.method}`);
+    }
+    const turn = p.turnId ?? p.turn?.id;
+    if (!owned.turn && event.method === 'turn/started') owned.turn = turn;
+    if (!turn || turn !== owned.turn) return;
+    owned.last = Date.now();
+    if (event.method === 'item/completed' && p.item?.type === 'agentMessage' &&
+      (!p.item.phase || p.item.phase === 'final_answer')) owned.answer = p.item.text ?? '';
+    if (event.method === 'turn/completed') {
+      owned.complete = true;
+      if (p.turn?.status !== 'completed') owned.clean = false;
+      setImmediate(() => this.flush());
+    }
+  }
+  flush() {
+    for (const t of this.tunnels) {
+      const w = t.owned; if (!w) continue;
+      const m = this.store.message(w.message);
+      if (!w.stalled && Date.now() - w.last > 300_000) {
+        w.stalled = true; w.clean = false;
+        this.store.notice(m, 'native turn stalled for five minutes; awaiting confirmed idle');
+      }
+      if (w.complete && m.state === 'delivered' && w.turn === m.turn_id) {
+        this.router.completed(m.id, w.turn!, w.answer, w.clean);
+        t.owned = undefined;
+      }
+    }
+  }
+  async deliver(endpoint: Endpoint, message: Message, text: string): Promise<Delivery> {
+    const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
+    if (!t) return { state: 'gone', reason: 'no TUI is attached through the agent-link native proxy' };
+    const { thread } = await t.call('thread/read', { threadId: endpoint.native, includeTurns: false });
+    if (!t.alive || t.current !== endpoint.native) return { state: 'gone', reason: 'TUI disconnected or switched conversation' };
+    if (thread.status?.type !== 'idle') return { state: 'busy' };
+    if (t.owned && !t.owned.complete) {
+      // A stalled/uncertain turn must be confirmed idle; never forward its output as a clean answer.
+      t.owned.clean = false; t.owned = undefined;
+    }
+    const owned: Owned = { message: message.id, answer: '', clean: true, complete: false, last: Date.now(), stalled: false };
+    t.owned = owned;
+    try {
+      const result = await t.call('turn/start', { threadId: endpoint.native, input: [{ type: 'text', text }] });
+      owned.turn = result.turn.id;
+      return { state: 'delivered', turn: owned.turn };
+    } catch (error) {
+      owned.clean = false;
+      if (error instanceof NativeError && /busy|active turn|already.*running/i.test(error.message)) { t.owned = undefined; return { state: 'busy' }; }
+      if (error instanceof NativeError) { t.owned = undefined; return { state: 'refused', reason: error.message }; }
+      throw error;
+    }
+  }
+  async close() {
+    this.stopping = true;
+    for (const t of this.tunnels) { t.close(); t.upstream.terminate(); t.downstream.terminate(); }
+    await new Promise<void>(resolve => this.server ? this.server.close(() => resolve()) : resolve());
+    if (this.inode !== undefined) await removeOwnedSocket(this.socket, this.inode);
+  }
+}

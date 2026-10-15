@@ -12,3 +12,4 @@
 2026-10-15T08:43:52Z	codex-lifetime	0	73	node scripts/probe-codex-lifetime.mjs
 2026-10-15T08:45:44Z	tests	0	1	npm test
 2026-10-15T08:45:45Z	whitespace	0	0	git diff --check
+2026-10-15T08:50:16Z	build	0	1	npm run build
