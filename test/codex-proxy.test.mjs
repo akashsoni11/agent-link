@@ -78,53 +78,74 @@ test('native Codex proxy: exact visible binding, idle submission, human ownershi
 
 // Codex loads an ephemeral title-helper thread on the visible TUI's connection. Its order relative to the
 // visible thread is not guaranteed, so both orders are covered here.
-test('native Codex proxy: helper threads keep the refusal reason and never unbind a joined thread', async t => {
+// A scripted native server: each thread/start answers with the next queued thread.
+async function scripted(t) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/px-'));
   const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
   const upstream = createServer(); const wss = new WebSocketServer({ server: upstream });
-  const replies = []; let submitted;
+  const f = { dir, store, router, replies: [], submitted: undefined };
   wss.on('connection', ws => ws.on('message', data => {
     const m = JSON.parse(data.toString()); if (!m.method || m.id === undefined) return;
     let result = {};
-    if (m.method === 'thread/start') result = { thread: replies.shift() };
+    if (m.method === 'thread/start') result = { thread: f.replies.shift() };
     if (m.method === 'thread/read') result = { thread: { id: m.params.threadId, status: { type: 'idle' } } };
-    if (m.method === 'turn/start') { submitted = m; result = { turn: { id: 'native-turn-1' } }; }
+    if (m.method === 'turn/start') { f.submitted = m; result = { turn: { id: 'native-turn-1' } }; }
     ws.send(JSON.stringify({ id: m.id, result }));
   }));
   await new Promise(r => upstream.listen(join(dir, 'up.sock'), r));
   const proxy = new Codex(store, router, join(dir, 'proxy.sock'), join(dir, 'up.sock'), () => {});
   await proxy.start(); router.adapters.set('codex', proxy);
   const clients = [];
-  async function tui() {
+  f.tui = async () => {
     const client = new WebSocket(`ws+unix://${join(dir, 'proxy.sock')}:/`); clients.push(client);
     const received = []; client.on('message', data => received.push(JSON.parse(data.toString())));
     await new Promise((r, j) => { client.once('open', r); client.once('error', j); });
     let id = 0;
     const rpc = async (method, params = {}) => { const n = ++id; client.send(JSON.stringify({ id: n, method, params })); return until(() => received.find(m => m.id === n)); };
     return { rpc };
-  }
-  const helper = (id, version, fields) => ({ id, cwd: dir, cliVersion: version, ...fields });
+  };
+  f.thread = (id, version, fields) => ({ id, cwd: dir, cliVersion: version, ...fields });
   t.after(async () => { for (const c of clients) c.terminate(); await proxy.close(); for (const c of wss.clients) c.terminate(); wss.close(); await new Promise(r => upstream.close(r)); store.close(); await rm(dir, { recursive: true }); });
+  return f;
+}
+
+test('native Codex proxy: version gate admits tested 0.162.x and 0.163.x only', async t => {
+  const f = await scripted(t);
+  for (const [native, version, joins] of [['v162', '0.162.1', true], ['v163', '0.163.0', true], ['v164', '0.164.0', false], ['v161', '0.161.0', false]]) {
+    const tui = await f.tui(); await tui.rpc('initialize', { clientInfo: { name: native } });
+    f.replies.push(f.thread(native, version, { ephemeral: false })); await tui.rpc('thread/start');
+    if (joins) await until(() => f.store.endpoints().find(e => e.native === native && e.joined));
+    else {
+      const c = await until(() => f.store.candidates().find(c => c.native === native));
+      assert.equal(c.code, 'UNTESTED_VERSION'); assert.match(c.reason, new RegExp(version.replaceAll('.', '\\.')));
+      assert.equal(f.store.endpoints().some(e => e.native === native), false);
+    }
+  }
+});
+
+test('native Codex proxy: helper threads keep the refusal reason and never unbind a joined thread', async t => {
+  const f = await scripted(t); const { dir, store, router } = f; const helper = f.thread;
+  const tui = f.tui;
 
   // 1. A refused real thread, then its helper: the meaningful reason survives.
   const refused = await tui(); await refused.rpc('initialize', { clientInfo: { name: 'helper-after-refusal' } });
-  replies.push(helper('real-untested', '0.999.0', { ephemeral: false }));
+  f.replies.push(helper('real-untested', '0.999.0', { ephemeral: false }));
   await refused.rpc('thread/start');
   await until(() => store.candidates().find(c => c.native === 'real-untested'));
-  replies.push(helper('title-1', '0.999.0', { ephemeral: true, threadSource: 'thread_title' }));
+  f.replies.push(helper('title-1', '0.999.0', { ephemeral: true, threadSource: 'thread_title' }));
   await refused.rpc('thread/start', { ephemeral: true });
   await sleep(20);
   assert.deepEqual(store.candidates().map(c => [c.native, c.code]), [['real-untested', 'UNTESTED_VERSION']]);
 
   // 2. A joined real thread, then helpers (ephemeral, or flagged only by threadSource): it stays joined and reachable.
   const joined = await tui(); await joined.rpc('initialize', { clientInfo: { name: 'helper-after-join' } });
-  replies.push(helper('real-joined', '0.162.1', { ephemeral: false }));
+  f.replies.push(helper('real-joined', '0.162.1', { ephemeral: false }));
   await joined.rpc('thread/start');
   const target = await until(() => store.endpoints().find(e => e.native === 'real-joined' && e.joined));
-  replies.push(helper('title-2', '0.162.1', { ephemeral: true, threadSource: 'thread_title' }));
+  f.replies.push(helper('title-2', '0.162.1', { ephemeral: true, threadSource: 'thread_title' }));
   await joined.rpc('thread/start', { ephemeral: true });
-  replies.push(helper('title-3', '0.162.1', { ephemeral: false, threadSource: 'thread_title' }));
+  f.replies.push(helper('title-3', '0.162.1', { ephemeral: false, threadSource: 'thread_title' }));
   await joined.rpc('thread/start');
   await sleep(20);
   const after = store.endpoint(target.id);
@@ -136,11 +157,11 @@ test('native Codex proxy: helper threads keep the refusal reason and never unbin
   const note = router.send(sender.id, 'n1', { to: target.id, kind: 'notification', body: 'still reachable' });
   await router.tick();
   assert.equal(store.message(note.id).state, 'delivered');
-  assert.equal(submitted.params.threadId, 'real-joined');
+  assert.equal(f.submitted.params.threadId, 'real-joined');
 
   // 3. Genuinely ineligible threads still explain themselves.
   const early = await tui();
-  replies.push(helper('before-initialize', '0.162.1', { ephemeral: false }));
+  f.replies.push(helper('before-initialize', '0.162.1', { ephemeral: false }));
   await early.rpc('thread/start');
   await until(() => store.candidates().find(c => c.native === 'before-initialize' && c.code === 'INELIGIBLE_THREAD'));
   assert.equal(store.endpoints().some(e => e.native === 'before-initialize'), false);

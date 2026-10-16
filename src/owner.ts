@@ -6,7 +6,7 @@ import { APIError, integer } from './errors.js';
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
 export const OWNER_METHODS = ['hello', 'endpoints', 'candidates', 'messages', 'subscribe', 'resolve', 'list', 'trace', 'status', 'pause', 'resume'];
-export const TESTED = { codex: '0.162.x', grok: '1.0.52' };
+export const TESTED = { codex: '0.163.x', grok: '1.0.52' };
 export const publicEndpoint = (e: Endpoint) => ({ ...e, joined: Boolean(e.joined) });
 export function ownerRead(store: Store, router: Router, request: any): unknown {
   switch (request.method) {

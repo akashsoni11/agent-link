@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-/** Codex subcommands (and aliases) that never open the interactive TUI, as of Codex 0.162.1:
+/** Codex subcommands (and aliases) that never open the interactive TUI, as of Codex 0.162.1
+ * (unchanged in 0.163.0, compared by scripts/compare-codex.mjs):
  * the documented list plus the hidden `responses-api-proxy`, `stdio-to-uds`, `execpolicy` and the
  * `cloud-tasks` alias. The launcher passes these through unchanged. `resume` and `fork` are TUI. */
 export const codexPassthrough = [

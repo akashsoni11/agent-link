@@ -27,4 +27,9 @@ Tanuj's Codex 0.163.0 sessions join the network once the app-server protocol, la
 - Whether 0.163 still accepts 0.162 behaviour is decided by the schema plus live checks, not by release notes.
 
 ## Working notes
-- Bug: `Codex.bind` treats helper threads as refusals — `unbind(t)` then `candidatesFrom(key, [INELIGIBLE])`, replacing the single per-tunnel candidate row and possibly leaving a joined endpoint. Fix: return early, silently, for helper threads.
+- Bug: `Codex.bind` treated helper threads as refusals — `unbind(t)` then `candidatesFrom(key, [INELIGIBLE])`, replacing the single per-tunnel candidate row and removing a joined endpoint. Fixed by returning early, silently, for `ephemeral` or `threadSource: thread_title`. The fixture reproduced both failures on the old code (`helper-before-fix`, `unbind-before-fix`).
+- Tap spike (`spikes/tap-codex-threads.mjs`) on a real 0.163.0 TUI: the TUI itself starts the helper on its own connection ~1.4 s after the real thread's result, so on the old code every admitted 0.163 session would drop ~1.5 s after joining. Helper fields unchanged (`ephemeral: true`, `threadSource: thread_title`). Evidence: `docs/findings-2026-10-16-codex-0163.md`.
+- `scripts/compare-codex.mjs` compares relied-upon schema definitions, method lists and launcher subcommands; only additive read-state changes in 0.163.0. Negative control (0.154.0) fails as expected.
+- Live scripts need `PATH=~/.local/bin:$PATH`: a non-interactive shell otherwise resolves an nvm Codex 0.159.2 for the app-server. TUI binaries were confirmed per process with lsof (all 0.163.0). ex4 is logged as `ex4-lifecycle` and `ex4-resume-fork`.
+- `hello.tested.codex` is `0.163.x`, not a list: Loadout's SetupChecks matches one `X.x` prefix, so a list would make it warn on 0.163.0. 0.162.x is still admitted by the gate.
+- Pre-existing flake: the owner-API subscription test timed out once under the parallel suite (its daemon runs with Codex disabled), passed on rerun; not touched.

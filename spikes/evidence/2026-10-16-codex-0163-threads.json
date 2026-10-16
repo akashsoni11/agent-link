@@ -1,0 +1,123 @@
+{
+  "version": "codex-cli 0.163.0",
+  "note": "Condensed from spikes/tap-codex-threads.mjs: one visible 0.163.0 TUI, its own --remote connection. Other history reads omitted.",
+  "log": [
+    {
+      "ms": 1712,
+      "method": "initialize",
+      "clientInfo": {
+        "name": "codex-tui",
+        "title": null,
+        "version": "0.163.0"
+      }
+    },
+    {
+      "ms": 1764,
+      "dir": "tui->server",
+      "method": "thread/start",
+      "params": {
+        "ephemeral": false,
+        "threadSource": "user"
+      }
+    },
+    {
+      "ms": 2004,
+      "dir": "server->tui",
+      "method": "thread/start (result)",
+      "thread": {
+        "id": "01a144b1-771f-7723-b9ff-241962749694",
+        "ephemeral": false,
+        "threadSource": "user",
+        "source": "vscode",
+        "cliVersion": "0.163.0",
+        "status": "idle"
+      }
+    },
+    {
+      "ms": 2004,
+      "dir": "server->tui",
+      "method": "thread/started",
+      "thread": {
+        "id": "01a144b1-771f-7723-b9ff-241962749694",
+        "ephemeral": false,
+        "threadSource": "user",
+        "source": "vscode",
+        "cliVersion": "0.163.0",
+        "status": "idle"
+      },
+      "params": {}
+    },
+    {
+      "ms": 3446,
+      "dir": "tui->server",
+      "method": "thread/start",
+      "params": {
+        "ephemeral": true,
+        "threadSource": "thread_title"
+      }
+    },
+    {
+      "ms": 3495,
+      "dir": "server->tui",
+      "method": "thread/start (result)",
+      "thread": {
+        "id": "01a144b1-7db1-7de1-8ef9-8b8dfdca25a3",
+        "ephemeral": true,
+        "threadSource": "thread_title",
+        "source": "vscode",
+        "cliVersion": "0.163.0",
+        "status": "idle"
+      }
+    },
+    {
+      "ms": 3495,
+      "dir": "server->tui",
+      "method": "thread/started",
+      "thread": {
+        "id": "01a144b1-7db1-7de1-8ef9-8b8dfdca25a3",
+        "ephemeral": true,
+        "threadSource": "thread_title",
+        "source": "vscode",
+        "cliVersion": "0.163.0",
+        "status": "idle"
+      },
+      "params": {}
+    },
+    {
+      "ms": 6076,
+      "dir": "server->tui",
+      "method": "turn/completed"
+    },
+    {
+      "ms": 7607,
+      "dir": "server->tui",
+      "method": "turn/completed"
+    },
+    {
+      "ms": 7607,
+      "dir": "tui->server",
+      "method": "thread/unsubscribe",
+      "params": {
+        "threadId": "01a144b1-7db1-7de1-8ef9-8b8dfdca25a3"
+      }
+    },
+    {
+      "ms": 7607,
+      "dir": "server->tui",
+      "method": "thread/unsubscribe (result)"
+    },
+    {
+      "ms": 7608,
+      "dir": "tui->server",
+      "method": "thread/name/set",
+      "params": {
+        "threadId": "01a144b1-771f-7723-b9ff-241962749694"
+      }
+    },
+    {
+      "ms": 7610,
+      "dir": "server->tui",
+      "method": "thread/name/set (result)"
+    }
+  ]
+}

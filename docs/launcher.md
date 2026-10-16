@@ -45,7 +45,7 @@ Argument rules:
 - Values of options are never mistaken for subcommands or `-C` (`-m resume`, `-c x=-C`). `-i`
   consumes following non-option words, as Codex does. Anything after `--` is a prompt.
 - Passed through unchanged, with no daemon start or ensure: every non-TUI subcommand in
-  `codexPassthrough` (Codex 0.162.1's documented list plus the hidden `responses-api-proxy`,
+  `codexPassthrough` (Codex 0.162.1's documented list, unchanged in 0.163.0, plus the hidden `responses-api-proxy`,
   `stdio-to-uds`, `execpolicy` and the `cloud-tasks` alias), `-h`/`--help`/`-V`/`--version` anywhere before `--`,
   and any call that already names `--remote` or `--no-daemon`.
 - No permission, approval or sandbox option is ever added or removed; the caller's are kept.

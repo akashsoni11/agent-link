@@ -37,7 +37,8 @@ and exposes the wire code as `error.code`.
 | `{"method":"trace","id":"msg_..."}` | Message, attempts, notices, and `owner_actions` involving that original or resent message. |
 
 Times and TTL/window limits are milliseconds; body_max is UTF-8 bytes. Tested versions come
-from the daemon: currently Codex `0.162.x` and Grok `1.0.52`, not an assurance about later versions.
+from the daemon: currently Codex `0.163.x` and Grok `1.0.52`, not an assurance about later versions. `tested` is one
+prefix pattern per harness (the current release); Codex `0.162.x` is still admitted.
 `methods` lists owner calls, not authenticated MCP tools; `owner.send` is deliberately absent.
 
 ### Endpoints and diagnostics
@@ -66,7 +67,9 @@ Examples of codes:
   `LEADER_UNAVAILABLE`, `LOAD_FAILED`, `INVALID_REGISTRY`, `PROCESS_GONE`.
   `SANDBOX_PROFILE` is reported **only if the native leader explicitly reports that refusal**;
   an absent leader cannot establish that a sandbox profile caused it. Permissions are unchanged.
-- Codex: `UNTESTED_VERSION`, `INELIGIBLE_THREAD` for refused threads observed through the proxy.
+- Codex: `UNTESTED_VERSION`, `INELIGIBLE_THREAD` (uninitialized or id-less) for refused threads observed through
+  the proxy. Codex's ephemeral title-helper threads are ignored: they never appear as candidates, never replace
+  the tunnel's reason for the visible thread and never unbind it.
   Direct-upstream TUIs are not visible to this proxy and cannot be exhaustively enumerated.
 
 ### Message cursors

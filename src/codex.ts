@@ -122,10 +122,10 @@ export class Codex implements Adapter {
     if (!t.initialized || !thread.id) {
       this.unbind(t); refuse('INELIGIBLE_THREAD', 'thread is uninitialized or has no id'); return;
     }
-    if (typeof thread.cliVersion !== 'string' || !/^0\.162\./.test(thread.cliVersion)) {
+    if (typeof thread.cliVersion !== 'string' || !/^0\.16[23]\./.test(thread.cliVersion)) {
       this.unbind(t);
       this.versions.add(thread.cliVersion); this.diagnostic(`Codex ${thread.cliVersion} not validated; native joining refused`);
-      refuse('UNTESTED_VERSION', `Codex ${thread.cliVersion ?? 'unknown'} is outside the tested 0.162.x range`); return;
+      refuse('UNTESTED_VERSION', `Codex ${thread.cliVersion ?? 'unknown'} is outside the tested 0.162.x–0.163.x range`); return;
     }
     if (t.current !== thread.id) this.unbind(t);
     t.current = thread.id;

@@ -20,8 +20,10 @@ Owner composition (`owner.send`) is deferred pending its frame-policy decision.
 - Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
 - The native discovery used here was observed on macOS (`ps`, `lsof`, Unix sockets); the optional
   persistent service template is macOS launchd-specific.
-- Codex **0.162.x** (live evidence: **0.162.1**) and Grok **1.0.52**. Native joining is version-gated;
-  do not assume newer releases work without validation.
+- Codex **0.162.x** or **0.163.x** (live evidence: **0.162.1**, **0.163.0**) and Grok **1.0.52**. Native joining is
+  version-gated; do not assume newer releases work without validation. 0.163.0 was admitted after
+  `node scripts/compare-codex.mjs 0.162.1 0.163.0` found the relied-upon app-server protocol and launcher
+  subcommands unchanged (only additive read-state methods) and both live Codex scripts passed on it.
 - Claude Code with its native cross-session messaging enabled and accepting inbound messages;
   Pi with **[pi-claude-link](https://github.com/alonw0/pi-claude-link) already installed/enabled**.
   Their native messaging tools/extension, registry entries and inbox sockets must work first.
