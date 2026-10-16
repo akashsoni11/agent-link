@@ -156,3 +156,6 @@
 2026-10-16T12:19:26Z	unbind-before-fix	1	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/unbind-probe.test.mjs
 2026-10-16T12:19:33Z	ex2	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/codex-proxy.test.mjs
 2026-10-16T12:19:33Z	tests	1	15	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-16T12:26:56Z	ex3	1	0	node scripts/compare-codex.mjs 0.162.1 0.163.0
+2026-10-16T12:27:09Z	ex3	0	0	node scripts/compare-codex.mjs 0.162.1 0.163.0
+2026-10-16T12:27:20Z	compare-negative	0	0	bash -c \!\ node\ scripts/compare-codex.mjs\ 0.154.0\ 0.163.0

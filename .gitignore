@@ -10,3 +10,4 @@ dist/
 .build/lanes/
 .pi/subagents/
 *.sqlite*
+.build/schema-cmp/
