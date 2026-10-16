@@ -33,3 +33,52 @@ Tanuj's Codex 0.163.0 sessions join the network once the app-server protocol, la
 - Live scripts need `PATH=~/.local/bin:$PATH`: a non-interactive shell otherwise resolves an nvm Codex 0.159.2 for the app-server. TUI binaries were confirmed per process with lsof (all 0.163.0). ex4 is logged as `ex4-lifecycle` and `ex4-resume-fork`.
 - `hello.tested.codex` is `0.163.x`, not a list: Loadout's SetupChecks matches one `X.x` prefix, so a list would make it warn on 0.163.0. 0.162.x is still admitted by the gate.
 - Pre-existing flake: the owner-API subscription test timed out once under the parallel suite (its daemon runs with Codex disabled), passed on rerun; not touched.
+
+## Finish
+**Status**: works
+**Run**: `launchctl kickstart -k gui/$(id -u)/local.agent-link.daemon` (then relaunch Codex TUIs; see Limitations)
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Helper thread after an UNTESTED_VERSION refusal keeps that reason | pass | `ex1`; fails on old code (`helper-before-fix`) |
+| 2 | Helper thread after a join leaves the endpoint joined, same generation, deliverable | pass | `ex2`; fails on old code (`unbind-before-fix`); real 0.163 TUI order in `tap-helper-0163` |
+| 3 | 0.162.1 vs 0.163.0 relied-upon protocol and launcher surface unchanged | pass | `ex3`; negative control `compare-negative` |
+| 4 | Live lifecycle and resume/fork pass on 0.163.0 | pass | `ex4-lifecycle`, `ex4-resume-fork`; every TUI process lsof-confirmed as 0.163.0 |
+| 5 | 0.163.0 joins, 0.164/0.161 refused, hello reports 0.163.x | pass | `ex5` (full suite, 25/25) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Command |
+|---|---|---|---|---|---|---|
+| helper-before-fix | FAIL | 1 | 2026-10-16T12:18:59Z | 0 | 1 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/codex-proxy.test.mjs` |
+| build | pass | 0 | 2026-10-16T12:32:25Z | 1 | 3 | `npm run build` |
+| ex1 | pass | 0 | 2026-10-16T12:32:26Z | 0 | 2 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/codex-proxy.test.mjs` |
+| unbind-before-fix | FAIL | 1 | 2026-10-16T12:19:26Z | 0 | 2 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/unbind-probe.test.mjs` |
+| ex2 | pass | 0 | 2026-10-16T12:32:26Z | 0 | 2 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/codex-proxy.test.mjs` |
+| tests | FAIL | 1 | 2026-10-16T12:19:33Z | 15 | 1 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test` |
+| ex3 | pass | 0 | 2026-10-16T12:32:26Z | 1 | 3 | `node scripts/compare-codex.mjs 0.162.1 0.163.0` |
+| compare-negative | pass | 0 | 2026-10-16T12:27:20Z | 0 | 1 | `bash -c \!\ node\ scripts/compare-codex.mjs\ 0.154.0\ 0.163.0` |
+| native-proxy | pass | 0 | 2026-10-16T12:29:08Z | 1 | 1 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/codex-proxy.test.mjs` |
+| ex4-lifecycle | pass | 0 | 2026-10-16T12:31:35Z | 27 | 2 | `env PATH=/Users/tanujsharma/.local/bin:/Users/tanujsharma/.superset/bin:/Users/tanujsharma/.qlty/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.grok/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.nvm/versions/node/v22.22.1/bin:/Users/tanujsharma/.pyenv/shims:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.pyenv/shims:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/Library/TeX/texbin:/Applications/Little\ Snitch.app/Contents/Components:/opt/homebrew/bin:/Users/tanujsharma/.qlty/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.grok/bin:/Users/tanujsharma/.nvm/versions/node/v22.22.1/bin:/Users/tanujsharma/.pyenv/shims:/opt/homebrew/sbin:/usr/local/sbin:/Users/tanujsharma/.cargo/bin:/Users/tanujsharma/.docker/bin:/Applications/Obsidian.app/Contents/MacOS:/Users/tanujsharma/.lmstudio/bin:/Users/tanujsharma/.docker/bin:/Users/tanujsharma/.local/bin:/Applications/Obsidian.app/Contents/MacOS:/Users/tanujsharma/.lmstudio/bin node scripts/live-codex.mjs --lifecycle` |
+| tap-helper-0163 | pass | 0 | 2026-10-16T12:30:41Z | 23 | 1 | `env PATH=/Users/tanujsharma/.local/bin:/Users/tanujsharma/.superset/bin:/Users/tanujsharma/.qlty/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.grok/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.nvm/versions/node/v22.22.1/bin:/Users/tanujsharma/.pyenv/shims:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.pyenv/shims:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/Library/TeX/texbin:/Applications/Little\ Snitch.app/Contents/Components:/opt/homebrew/bin:/Users/tanujsharma/.qlty/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.grok/bin:/Users/tanujsharma/.nvm/versions/node/v22.22.1/bin:/Users/tanujsharma/.pyenv/shims:/opt/homebrew/sbin:/usr/local/sbin:/Users/tanujsharma/.cargo/bin:/Users/tanujsharma/.docker/bin:/Applications/Obsidian.app/Contents/MacOS:/Users/tanujsharma/.lmstudio/bin:/Users/tanujsharma/.docker/bin:/Users/tanujsharma/.local/bin:/Applications/Obsidian.app/Contents/MacOS:/Users/tanujsharma/.lmstudio/bin node spikes/tap-codex-threads.mjs` |
+| ex4-resume-fork | pass | 0 | 2026-10-16T12:31:04Z | 24 | 1 | `env PATH=/Users/tanujsharma/.local/bin:/Users/tanujsharma/.superset/bin:/Users/tanujsharma/.qlty/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.grok/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.nvm/versions/node/v22.22.1/bin:/Users/tanujsharma/.pyenv/shims:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.pyenv/shims:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/Library/TeX/texbin:/Applications/Little\ Snitch.app/Contents/Components:/opt/homebrew/bin:/Users/tanujsharma/.qlty/bin:/Users/tanujsharma/.local/bin:/Users/tanujsharma/.grok/bin:/Users/tanujsharma/.nvm/versions/node/v22.22.1/bin:/Users/tanujsharma/.pyenv/shims:/opt/homebrew/sbin:/usr/local/sbin:/Users/tanujsharma/.cargo/bin:/Users/tanujsharma/.docker/bin:/Applications/Obsidian.app/Contents/MacOS:/Users/tanujsharma/.lmstudio/bin:/Users/tanujsharma/.docker/bin:/Users/tanujsharma/.local/bin:/Applications/Obsidian.app/Contents/MacOS:/Users/tanujsharma/.lmstudio/bin node scripts/live-codex.mjs --resume-fork` |
+| ex5 | pass | 0 | 2026-10-16T12:32:27Z | 11 | 1 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test` |
+| syntax | pass | 0 | 2026-10-16T12:32:38Z | 0 | 1 | `bash -c node\ --check\ scripts/compare-codex.mjs\ \&\&\ node\ --check\ spikes/tap-codex-threads.mjs` |
+| whitespace | pass | 0 | 2026-10-16T12:32:38Z | 0 | 1 | `git diff --check` |
+
+Source: .build/checks.log since b08d1ba — 15 check name(s) ran, 0 listed but not run.
+
+`helper-before-fix` and `unbind-before-fix` are intended failures on the pre-fix code. The `tests` FAIL is the earlier run where the owner-API subscription test timed out once (Codex disabled in that daemon); `ex5` is the same `npm test` command on the final code and passed.
+
+### Example changes since the brief
+None.
+
+### Limitations
+- The running launchd daemon (started 2026-10-15 22:25) still has the old build. It was not restarted because a live Codex TUI (pid 58965, openclaw-macos-app-v4) is attached through its proxy, and restarting cuts that connection. That TUI won't rejoin by itself; relaunch it after the restart.
+- `hello.tested.codex` is now `0.163.x` (one prefix pattern, which is how Loadout's SetupChecks matches it); 0.162.x is still admitted by the gate but no longer advertised.
+- Live scripts must run with `PATH=~/.local/bin:$PATH`; without it a non-interactive shell's `codex` is an nvm 0.159.2.
+- Pre-existing flaky owner-API subscription timing test (one timeout under the parallel suite, passed on rerun); not changed.
+- Review notes: the full suite and live checks were judged from logged runs; the daemon restart wasn't verified (it wasn't done).
+
+### Review
+Review: PASS (codex, base b08d1ba; .build/review.md). The first attempt was "not run (uncommitted changes)" because of the owner's untracked `docs/suggestions/claude-subagent-codex.md`. That file was stashed only for the review and then restored unchanged; it is not committed.
