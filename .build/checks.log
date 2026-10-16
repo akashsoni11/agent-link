@@ -149,3 +149,10 @@
 2026-10-15T16:03:41Z	whitespace	0	0	git diff --check
 2026-10-15T16:04:51Z	finish-report	0	0	python3 -c import\ pathlib\,subprocess\;\ text=pathlib.Path\(\"BRIEF.md\"\).read_text\(\)\;\ expected=subprocess.check_output\(\[str\(pathlib.Path.home\(\)/\".claude/build-lane/bin/build-check\"\)\,\"report\"\,\"--since\"\,\"d277c1d\"\,\"ex1\"\,\"ex2\"\,\"ex3\"\,\"ex4\"\,\"ex5\"\,\"build\"\,\"tests\"\,\"demo-owner\"\,\"demo\"\,\"native-diagnostics\"\,\"syntax\"\,\"whitespace\"\]\,text=True\).strip\(\)\;\ actual=text\[text.index\(\"\|\ Check\ \|\ Result\ \|\"\):text.index\(\"###\ Example\ changes\ since\ the\ brief\"\)\].strip\(\)\;\ assert\ actual==expected\,\ \"Finish\ report\ differs\ from\ logged\ report\"\;\ print\(\"Finish\ table\ matches\ the\ logged\ report\ verbatim.\"\)
 2026-10-15T16:05:20Z	whitespace	0	0	git diff --check
+2026-10-16T12:18:59Z	helper-before-fix	1	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/codex-proxy.test.mjs
+2026-10-16T12:19:05Z	build	0	1	npm run build
+2026-10-16T12:19:06Z	ex1	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/codex-proxy.test.mjs
+2026-10-16T12:19:16Z	unbind-before-fix	1	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/unbind-probe.test.mjs
+2026-10-16T12:19:26Z	unbind-before-fix	1	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/unbind-probe.test.mjs
+2026-10-16T12:19:33Z	ex2	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=helper test/codex-proxy.test.mjs
+2026-10-16T12:19:33Z	tests	1	15	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test

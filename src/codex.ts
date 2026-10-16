@@ -116,8 +116,11 @@ export class Codex implements Adapter {
   bind(t: Tunnel, thread: any) {
     const refuse = (code: string, reason: string) => this.store.candidatesFrom(t.diagnosticKey, [{ harness: 'codex', pid: t.pid,
       cwd: thread.cwd ?? '?', ...(typeof thread.id === 'string' ? { native: thread.id } : {}), code, reason }]);
-    if (!t.initialized || !thread.id || thread.ephemeral || thread.threadSource === 'thread_title') {
-      this.unbind(t); refuse('INELIGIBLE_THREAD', 'thread is uninitialized, ephemeral or a title/helper thread'); return;
+    // Codex loads an ephemeral title-helper thread beside the visible one. It is not a peer, and it must not
+    // replace the tunnel's real refusal reason or unbind the visible thread it serves.
+    if (thread.ephemeral || thread.threadSource === 'thread_title') return;
+    if (!t.initialized || !thread.id) {
+      this.unbind(t); refuse('INELIGIBLE_THREAD', 'thread is uninitialized or has no id'); return;
     }
     if (typeof thread.cliVersion !== 'string' || !/^0\.162\./.test(thread.cliVersion)) {
       this.unbind(t);
