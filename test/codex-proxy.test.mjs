@@ -91,6 +91,8 @@ async function scripted(t) {
     if (m.method === 'thread/start') result = { thread: f.replies.shift() };
     if (m.method === 'thread/read') result = { thread: { id: m.params.threadId, status: { type: 'idle' } } };
     if (m.method === 'turn/start') { f.submitted = m; result = { turn: { id: 'native-turn-1' } }; }
+    if (m.method === 'plugin/list') result = { data: 'p'.repeat(m.params.bytes) };
+    if (m.method === 'size/echo') result = { bytes: data.length };
     ws.send(JSON.stringify({ id: m.id, result }));
   }));
   await new Promise(r => upstream.listen(join(dir, 'up.sock'), r));
@@ -165,4 +167,20 @@ test('native Codex proxy: helper threads keep the refusal reason and never unbin
   await early.rpc('thread/start');
   await until(() => store.candidates().find(c => c.native === 'before-initialize' && c.code === 'INELIGIBLE_THREAD'));
   assert.equal(store.endpoints().some(e => e.native === 'before-initialize'), false);
+});
+
+// Codex 0.163's plugin/list reply is ~16.2 MiB; the proxy's old 16 MiB cap dropped the tunnel and the TUI looped reconnecting.
+test('native Codex proxy: large native messages pass both ways and keep the tunnel open', async t => {
+  const f = await scripted(t);
+  const tui = await f.tui(); await tui.rpc('initialize', { clientInfo: { name: 'large-messages' } });
+  for (const mib of [17, 40]) {
+    const bytes = mib * 1024 * 1024;
+    const reply = await tui.rpc('plugin/list', { bytes });
+    assert.equal(reply.result?.data?.length, bytes, `${mib} MiB server reply arrives whole`);
+  }
+  const big = 'q'.repeat(17 * 1024 * 1024);
+  const echoed = await tui.rpc('size/echo', { big });
+  assert.ok(echoed.result?.bytes > big.length, '17 MiB TUI request reaches the server');
+  f.replies.push(f.thread('after-large', '0.163.0', { ephemeral: false })); await tui.rpc('thread/start');
+  await until(() => f.store.endpoints().find(e => e.native === 'after-large' && e.joined));
 });

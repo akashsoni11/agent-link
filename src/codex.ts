@@ -85,10 +85,12 @@ export class Codex implements Adapter {
     if (await lstat(this.socket).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
       throw new Error(`Codex proxy socket already exists: ${this.socket}`);
     const server = createServer((_request, response) => { response.writeHead(400); response.end('WebSocket upgrade required'); });
-    const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+    // No size cap of our own: the native TUI and app-server enforce theirs, and a cap here drops the whole tunnel
+    // (Codex 0.163's plugin/list reply alone is over 16 MiB). The socket is owner-only.
+    const wss = new WebSocketServer({ noServer: true, maxPayload: 0 });
     server.on('upgrade', (request, socket, head) => {
       if (this.stopping) { socket.destroy(); return; }
-      const upstream = new WebSocket(`ws+unix://${this.backend}:/`, { handshakeTimeout: 5000, maxPayload: 16 * 1024 * 1024 });
+      const upstream = new WebSocket(`ws+unix://${this.backend}:/`, { handshakeTimeout: 5000, maxPayload: 0 });
       upstream.once('error', () => socket.destroy());
       socket.on('error', () => upstream.terminate());
       upstream.once('open', () => {

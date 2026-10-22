@@ -264,6 +264,7 @@ Evidence already recorded by the build (not a claim that these checks ran during
 |---|---|
 | **18 original local tests**, plus owner-API tests (`tests`, `npm test`) | Mailbox/router, protocol fixtures, native proxy/stubs, launcher, official-SDK identity refusal, real SIGKILL recovery and stale-socket restart. Not a live harness matrix. |
 | [`live-codex`](docs/findings-2026-10-15-build-codex.md) | Two real visible same-folder Codex TUIs: production MCP request, exact receiver turn/correlated answer, membership removal on close. |
+| `node scripts/tui-steady.mjs` (`--plugin-list`) | A real Codex TUI through an isolated, freshly built proxy in front of the running app-server stays on one tunnel for 12 s with no reconnect screens; `--plugin-list` compares the >16 MiB `plugin/list` reply direct vs proxied. Read-only; leaves the launchd daemon alone. |
 | `live-peers` (recorded in the archived messaging brief) | Real Claude, Pi and Codex TUIs, six directed routes and correlated replies; earlier failed runs and parser repair are recorded, not hidden. This is a **three-harness** check. |
 | [`grok-live`](docs/findings-2026-10-15-grok.md) | Real Grok TUIs/leader and adapter, visible delivery, busy queue, ambiguity/close behavior and token identity via a **fixture MCP server**, not the production MCP. See ex1/ex5 below for final production MCP and native lifecycle coverage. |
 
