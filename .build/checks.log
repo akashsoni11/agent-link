@@ -176,3 +176,29 @@
 2026-10-22T03:48:09Z	ex2-before-fix	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=large test/codex-proxy.test.mjs
 2026-10-22T03:48:20Z	build	0	1	npm run build
 2026-10-22T03:48:21Z	ex2	0	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=large test/codex-proxy.test.mjs
+2026-10-22T03:49:03Z	ex1-before-fix	1	13	node scripts/tui-steady.mjs
+2026-10-22T03:49:16Z	ex3-before-fix	1	1	node scripts/tui-steady.mjs --plugin-list
+2026-10-22T03:49:21Z	build	0	1	npm run build
+2026-10-22T03:49:26Z	ex1	0	13	node scripts/tui-steady.mjs
+2026-10-22T03:49:39Z	ex3	0	1	node scripts/tui-steady.mjs --plugin-list
+2026-10-22T03:49:47Z	ex3	0	2	node scripts/tui-steady.mjs --plugin-list
+2026-10-22T03:49:53Z	ex1	0	13	node scripts/tui-steady.mjs
+2026-10-22T03:50:06Z	ex2	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=large test/codex-proxy.test.mjs
+2026-10-22T03:50:06Z	ex4	1	15	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:50:21Z	whitespace	0	0	git diff --check HEAD
+2026-10-22T03:50:45Z	owner-api-alone	0	11	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/owner-api.test.mjs
+2026-10-22T03:51:02Z	tests-before-fix	1	12	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:51:28Z	tests-repeat	1	19	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:51:47Z	tests-repeat	1	14	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:52:01Z	tests-repeat	1	15	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:52:29Z	pair-probe	0	12	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/owner-api.test.mjs test/codex-proxy.test.mjs
+2026-10-22T03:52:48Z	tests-skip-large-probe	1	16	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-skip-pattern=large test/cli.test.mjs test/codex-proxy.test.mjs test/crash.test.mjs test/daemon-queue.test.mjs test/grok.test.mjs test/install.test.mjs test/mcp.test.mjs test/owner-api.test.mjs test/queue.test.mjs test/router.test.mjs test/stubs.test.mjs
+2026-10-22T03:53:14Z	tests-before-fix	0	13	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-skip-pattern=large test/cli.test.mjs test/codex-proxy.test.mjs test/crash.test.mjs test/daemon-queue.test.mjs test/grok.test.mjs test/install.test.mjs test/mcp.test.mjs test/owner-api.test.mjs test/queue.test.mjs test/router.test.mjs test/stubs.test.mjs
+2026-10-22T03:53:27Z	tests-before-fix	0	13	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-skip-pattern=large test/cli.test.mjs test/codex-proxy.test.mjs test/crash.test.mjs test/daemon-queue.test.mjs test/grok.test.mjs test/install.test.mjs test/mcp.test.mjs test/owner-api.test.mjs test/queue.test.mjs test/router.test.mjs test/stubs.test.mjs
+2026-10-22T03:53:56Z	tests	0	13	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:54:14Z	tests	0	16	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:54:30Z	tests	0	16	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:54:46Z	tests	0	13	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:55:12Z	ex1	0	13	node scripts/tui-steady.mjs
+2026-10-22T03:55:25Z	ex4	0	14	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test
+2026-10-22T03:55:39Z	syntax	0	0	node --check scripts/tui-steady.mjs
