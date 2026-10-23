@@ -4,11 +4,12 @@
 // it waits for the owner. Any other failure is retried on the next run.
 // Usage: node dist/codex-watch.js [--force <version>] [--baseline <version>] [--reset <version>]
 import { spawn } from 'node:child_process';
-import { closeSync, cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync,
+import { cpSync, linkSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
   readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readAdmitted, admittedFile, codexAdmitted, compareVersions, type Admission } from './admitted.js';
 import { stateDir } from './paths.js';
@@ -79,7 +80,8 @@ export const defaultSteps: Step[] = [
       { AGENT_LINK_SURFACES: join(ctx.state, 'codex-surface'), CODEX_PACKAGES: ctx.packages }, 5 * 60_000);
     if (r.code === 0) return { ok: true, detail: `unchanged vs ${ctx.baseline}`, surface: /^SURFACE (.+)$/m.exec(r.output)?.[1] };
     const fails = r.output.split('\n').filter(l => l.startsWith('FAIL ')).map(l => l.slice(5));
-    if (r.code === 1) return { ok: false, differs: true, detail: `differs from ${ctx.baseline}: ${fails.join('; ')}\n${fails.map(f => `FAIL ${f}`).join('\n')}` };
+    // Only a completed comparison that reports a difference waits for the owner; a crash (also exit 1) is retried.
+    if (r.code === 1 && /^RESULT: differs$/m.test(r.output) && fails.length) return { ok: false, differs: true, detail: `differs from ${ctx.baseline}: ${fails.join('; ')}\n${fails.map(f => `FAIL ${f}`).join('\n')}` };
     return { ok: false, detail: `comparison could not run (exit ${r.code}): ${tail(r.output)}` };
   } },
   // Only meaningful for the release the owner's daemon serves: its threads report that version.
@@ -106,21 +108,28 @@ function writeAtomic(file: string, value: unknown) {
 export const statusFile = (state: string) => join(state, 'codex-watch.json');
 export const readStatus = (state: string): Record<string, Entry> => readJSON(statusFile(state), { versions: {} }).versions ?? {};
 
-/** One exclusive run; a second concurrent run returns at once. A lock left by a dead process is taken over. */
-function lock(state: string): (() => void) | undefined {
-  const file = join(state, 'codex-watch.lock');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(file, 'wx', 0o600); writeFileSync(fd, String(process.pid)); closeSync(fd);
-      return () => { try { unlinkSync(file); } catch { /* gone */ } };
-    } catch (e: any) {
-      if (e.code !== 'EEXIST') throw e;
-      const pid = Number(readFileSync(file, 'utf8'));
-      try { if (pid) { process.kill(pid, 0); return undefined; } } catch { /* holder is dead */ }
-      try { unlinkSync(file); } catch { /* raced */ }
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e.code === 'EPERM'; } };
+/** One exclusive run; a second concurrent run returns at once. The lock appears with its pid already written
+ * (hard link of a complete file), so no reader ever sees it empty. A lock whose holder is dead is moved aside
+ * before it is judged, so a racing run can never delete a lock that was just taken. */
+export function lock(state: string): (() => void) | undefined {
+  const file = join(state, 'codex-watch.lock'), mine = `${file}.${process.pid}.${randomUUID()}`;
+  writeFileSync(mine, String(process.pid), { mode: 0o600 });
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { linkSync(mine, file); return () => { try { if (readFileSync(file, 'utf8') === String(process.pid)) unlinkSync(file); } catch { /* gone */ } }; }
+      catch (e: any) { if (e.code !== 'EEXIST') throw e; }
+      let held: number;
+      try { held = Number(readFileSync(file, 'utf8')); } catch { continue; } // released meanwhile
+      if (held && alive(held)) return undefined;
+      const aside = `${file}.stale.${process.pid}.${randomUUID()}`;
+      try { renameSync(file, aside); } catch { continue; } // another run moved it first
+      const moved = Number(readFileSync(aside, 'utf8'));
+      if (moved && alive(moved)) { try { linkSync(aside, file); } catch { /* a newer holder exists */ } unlinkSync(aside); return undefined; }
+      unlinkSync(aside);
     }
-  }
-  return undefined;
+    return undefined;
+  } finally { unlinkSync(mine); }
 }
 
 export async function watchOnce(o: Options): Promise<void> {

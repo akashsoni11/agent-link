@@ -3,10 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile, symlink, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { watchOnce, readStatus, baselineFor, NOTIFY_AFTER } from '../dist/codex-watch.js';
+import { watchOnce, readStatus, baselineFor, NOTIFY_AFTER, lock, defaultSteps } from '../dist/codex-watch.js';
 import { readAdmitted } from '../dist/admitted.js';
 
 async function fixture(t, { daemon = '0.165.0', standalone = '0.164.0' } = {}) {
@@ -92,4 +93,42 @@ test('watcher: the baseline is the newest admitted release below the candidate',
   assert.equal(baselineFor('0.166.0', ['0.164.0', '0.165.0'], []), '0.164.0', 'an unadmitted release is never a baseline');
   assert.equal(baselineFor('0.154.0', ['0.154.0', '0.163.0', '0.164.0'], []), '0.164.0', 'older candidate: newest admitted');
   assert.equal(baselineFor('0.165.0', ['0.161.0'], []), undefined);
+});
+
+test('watcher lock: a live holder keeps it, a dead one is taken over, and racing processes never overlap', async t => {
+  const f = await fixture(t); await mkdir(f.state, { recursive: true });
+  const file = join(f.state, 'codex-watch.lock');
+  const holder = spawn('sleep', ['30']); t.after(() => holder.kill());
+  await writeFile(file, String(holder.pid));
+  assert.equal(lock(f.state), undefined); assert.equal(await readFile(file, 'utf8'), String(holder.pid));
+  await writeFile(file, '999999');
+  const unlock = lock(f.state); assert.ok(unlock); assert.equal(await readFile(file, 'utf8'), String(process.pid));
+  unlock(); assert.equal(existsSync(file), false);
+  // Eight processes start together against a stale lock; each holds what it gets for 200 ms.
+  await writeFile(file, '999999');
+  const child = `import { lock } from ${JSON.stringify(resolve('dist/codex-watch.js'))};
+    while (Date.now() < ${Date.now() + 1500}) {}
+    const unlock = lock(${JSON.stringify(f.state)}); const start = Date.now();
+    if (unlock) { while (Date.now() < start + 200) {} unlock(); }
+    console.log(JSON.stringify(unlock ? [start, Date.now()] : null));`;
+  const results = await Promise.all(Array.from({ length: 8 }, () => new Promise((ok, fail) => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', child]); let out = '';
+    p.stdout.on('data', d => { out += d; }); p.on('close', code => code === 0 ? ok(JSON.parse(out)) : fail(new Error(`exit ${code}`)));
+  })));
+  const holds = results.filter(Boolean).sort((a, b) => a[0] - b[0]);
+  assert.ok(holds.length >= 1);
+  for (let i = 1; i < holds.length; i++) assert.ok(holds[i][0] >= holds[i - 1][1], `overlapping holds: ${JSON.stringify(holds)}`);
+  assert.deepEqual(readdirSync(f.state).filter(n => n.startsWith('codex-watch.lock')), [], 'no lock or temp files left');
+});
+
+test('watcher: a comparison that crashes is retried, not sent to the owner', async t => {
+  const f = await fixture(t);
+  const root = join(f.dir, 'root'); await mkdir(join(root, 'scripts'), { recursive: true });
+  const compare = defaultSteps.find(s => s.name === 'compare');
+  const ctx = { state: f.state, root, packages: f.packages, baseline: '0.164.0', runDir: f.dir };
+  const c = { version: '0.165.0', binary: '', daemon: true };
+  await writeFile(join(root, 'scripts', 'compare-codex.mjs'), "throw new Error('schema generation crashed')");
+  let r = await compare.run(c, ctx); assert.equal(r.ok, false); assert.notEqual(r.differs, true);
+  await writeFile(join(root, 'scripts', 'compare-codex.mjs'), "console.log('FAIL Thread changed'); console.log('RESULT: differs'); process.exit(1)");
+  r = await compare.run(c, ctx); assert.equal(r.differs, true); assert.match(r.detail, /^differs from 0\.164\.0: Thread changed/);
 });
