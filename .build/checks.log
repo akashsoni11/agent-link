@@ -257,3 +257,6 @@
 2026-10-23T20:39:43Z	ex6	0	12	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	34cd56946320
 2026-10-23T20:39:55Z	ex3	0	0	node scripts/watch-e2e.mjs --differs	34cd56946320
 2026-10-23T20:39:55Z	typecheck	0	1	npx tsc --noEmit -p .	34cd56946320
+2026-10-23T20:40:04Z	ex1	0	62	node scripts/watch-e2e.mjs	34cd56946320
+2026-10-23T20:41:06Z	ex2	0	5	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=allowlist test/codex-proxy.test.mjs	34cd56946320
+2026-10-23T20:41:11Z	ex5	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=watch test/install.test.mjs	34cd56946320
