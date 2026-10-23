@@ -7,6 +7,7 @@ import { Store, type Endpoint } from './store.js';
 import { Router } from './router.js';
 import { listen, privateDirectory, removeOwnedSocket } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
+import { admittedFile } from './admitted.js';
 import { Codex } from './codex.js';
 import { Peers } from './peers.js';
 import { Stubs } from './stubs.js';
@@ -105,7 +106,8 @@ export async function startDaemon() {
       router.adapters.set('claude', peers); router.adapters.set('pi', peers);
     }
     if (config.codex !== false) {
-      codex = new Codex(store, router, join(dir, 'codex.sock'), config.codex?.backend ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock'));
+      codex = new Codex(store, router, join(dir, 'codex.sock'), config.codex?.backend ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock'),
+        undefined, admittedFile(dir));
       await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
     }
     if (config.grok !== false) {

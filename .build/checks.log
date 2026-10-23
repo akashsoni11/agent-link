@@ -226,3 +226,5 @@
 2026-10-23T20:12:15Z	ex5	0	0	node scripts/compare-codex.mjs 0.163.0 0.164.0	955c81b69351
 2026-10-23T20:12:15Z	compare-negative	0	0	bash -c \!\ node\ scripts/compare-codex.mjs\ 0.154.0\ 0.164.0	955c81b69351
 2026-10-23T20:12:54Z	compare-0163	0	1	node scripts/compare-codex.mjs 0.162.1 0.163.0	955c81b69351
+2026-10-23T20:21:24Z	build	0	1	npm run build	4e256825478e
+2026-10-23T20:21:25Z	ex2	0	5	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=allowlist test/codex-proxy.test.mjs	4e256825478e

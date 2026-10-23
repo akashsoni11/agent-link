@@ -3,14 +3,17 @@ import { createRequire } from 'node:module';
 import { Store, type Endpoint } from './store.js';
 import { Router, BODY_MAX } from './router.js';
 import { APIError, integer } from './errors.js';
+import { readAdmitted, admittedFile, testedCodex } from './admitted.js';
+import { stateDir } from './paths.js';
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
 export const OWNER_METHODS = ['hello', 'endpoints', 'candidates', 'messages', 'subscribe', 'resolve', 'list', 'trace', 'status', 'pause', 'resume'];
-export const TESTED = { codex: '0.164.x', grok: '1.0.52' };
+/** Codex: the newest admitted release, including ones the watcher admitted since the daemon started. */
+export const tested = () => ({ codex: testedCodex(readAdmitted(admittedFile(stateDir()))), grok: '1.0.52' });
 export const publicEndpoint = (e: Endpoint) => ({ ...e, joined: Boolean(e.joined) });
 export function ownerRead(store: Store, router: Router, request: any): unknown {
   switch (request.method) {
-    case 'hello': return { api: 1, version, seq: store.seq(), methods: OWNER_METHODS, limits: { ...router.limits, body_max: BODY_MAX }, tested: TESTED,
+    case 'hello': return { api: 1, version, seq: store.seq(), methods: OWNER_METHODS, limits: { ...router.limits, body_max: BODY_MAX }, tested: tested(),
       events: { retained: 10_000, batch: 256, buffer_max: 128 * 1024 }, pid: { codex: 'best-effort macOS kernel socket-pair lookup via lsof; null if unavailable or ambiguous' } };
     case 'endpoints':
       if (request.include_left !== undefined && typeof request.include_left !== 'boolean') throw new APIError('INVALID_ARGUMENT', 'include_left must be boolean');

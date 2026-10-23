@@ -5,13 +5,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import WebSocket, { WebSocketServer } from 'ws';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 import { Codex } from '../dist/codex.js';
+import { ownerRead } from '../dist/owner.js';
 
+async function longUntil(predicate) { for (let n = 0; n < 100; n++) { const result = predicate(); if (result) return result; await sleep(100); } throw new Error('condition timed out'); }
 async function until(predicate) { for (let n = 0; n < 100; n++) { const result = predicate(); if (result) return result; await sleep(10); } throw new Error('condition timed out'); }
 test('native Codex proxy: exact visible binding, idle submission, human ownership and disconnect', async t => {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
@@ -96,8 +98,9 @@ async function scripted(t) {
     ws.send(JSON.stringify({ id: m.id, result }));
   }));
   await new Promise(r => upstream.listen(join(dir, 'up.sock'), r));
-  const proxy = new Codex(store, router, join(dir, 'proxy.sock'), join(dir, 'up.sock'), () => {});
+  const proxy = new Codex(store, router, join(dir, 'proxy.sock'), join(dir, 'up.sock'), () => {}, join(dir, 'codex-admitted.json'));
   await proxy.start(); router.adapters.set('codex', proxy);
+  f.dir = dir; f.proxy = proxy;
   const clients = [];
   f.tui = async () => {
     const client = new WebSocket(`ws+unix://${join(dir, 'proxy.sock')}:/`); clients.push(client);
@@ -125,6 +128,33 @@ test('native Codex proxy: version gate admits tested 0.162.x–0.164.x only', as
       assert.equal(f.store.endpoints().some(e => e.native === native), false);
     }
   }
+});
+
+// The watcher admits a release by writing the allowlist; the running proxy picks it up without a restart.
+test('native Codex proxy: allowlist admission joins an open refused session without reconnecting', async t => {
+  const f = await scripted(t);
+  const tui = await f.tui(); await tui.rpc('initialize', { clientInfo: { name: 'allowlist' } });
+  f.replies.push(f.thread('v165', '0.165.0', { ephemeral: false, status: { type: 'idle' } })); await tui.rpc('thread/start');
+  const c = await until(() => f.store.candidates().find(c => c.native === 'v165'));
+  assert.equal(c.code, 'UNTESTED_VERSION'); assert.match(c.reason, /0\.162\.x–0\.164\.x/);
+  const tunnel = [...f.proxy.tunnels][0];
+  await writeFile(join(f.dir, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.165.0', admitted_at: new Date().toISOString(), evidence: 'test' }] }));
+  const joined = await longUntil(() => f.store.endpoints().find(e => e.native === 'v165' && e.joined));
+  assert.equal([...f.proxy.tunnels][0], tunnel, 'the same tunnel joined; no reconnect');
+  assert.equal(f.proxy.tunnels.size, 1); assert.equal(joined.activity, 'unknown');
+  assert.equal(f.store.candidates().some(c => c.native === 'v165'), false);
+  process.env.AGENT_LINK_STATE = f.dir; t.after(() => { delete process.env.AGENT_LINK_STATE; });
+  assert.equal(ownerRead(f.store, f.router, { method: 'hello' }).tested.codex, '0.165.0');
+  // Exact admission: a different patch is still refused, and its reason lists what is admitted.
+  const other = await f.tui(); await other.rpc('initialize', { clientInfo: { name: 'patch' } });
+  f.replies.push(f.thread('v1651', '0.165.1', { ephemeral: false })); await other.rpc('thread/start');
+  const refused = await until(() => f.store.candidates().find(c => c.native === 'v1651'));
+  assert.equal(refused.code, 'UNTESTED_VERSION'); assert.match(refused.reason, /0\.162\.x–0\.164\.x, 0\.165\.0/);
+  // A malformed allowlist admits nothing extra and does not drop who already joined.
+  await writeFile(join(f.dir, 'codex-admitted.json'), '{not json');
+  await sleep(2500); f.proxy.readmit();
+  assert.ok(f.store.endpoints().find(e => e.native === 'v165' && e.joined));
+  assert.equal(f.store.endpoints().some(e => e.native === 'v1651'), false);
 });
 
 test('native Codex proxy: helper threads keep the refusal reason and never unbind a joined thread', async t => {

@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { lstat, chmod } from 'node:fs/promises';
+import { watchFile, unwatchFile } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -8,11 +9,14 @@ import { Router, type Adapter, type Delivery } from './router.js';
 import { privateDirectory, removeOwnedSocket } from './ipc.js';
 import { NativeError } from './rpc.js';
 import { peerPid } from './peer-pid.js';
+import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
 
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean };
 class Tunnel {
   current?: string;
+  /** The real thread last refused as UNTESTED_VERSION, re-bound if its version is admitted later. */
+  untested?: any;
   pid: number | null = null;
   readonly diagnosticKey = `codex:${randomUUID()}`;
   initialized = false;
@@ -78,9 +82,20 @@ export class Codex implements Adapter {
   private inode?: number;
   private stopping = false;
   private versions = new Set<string>();
+  admitted: Admission[] = [];
+  /** `allowlist`: the watcher's codex-admitted.json, re-read when it changes; none admits only the built-in range. */
   constructor(readonly store: Store, readonly router: Router, readonly socket: string, readonly backend: string,
-    readonly diagnostic: (s: string) => void = console.error) {}
+    readonly diagnostic: (s: string) => void = console.error, readonly allowlist?: string) {}
+  /** Re-reads the allowlist and joins open sessions whose refused version it now admits, without a reconnect. */
+  readmit() {
+    this.admitted = readAdmitted(this.allowlist);
+    for (const t of this.tunnels) if (t.alive && t.untested && codexAdmitted(t.untested.cliVersion, this.admitted)) {
+      const { status: _stale, ...thread } = t.untested; // activity is re-probed before any delivery
+      this.bind(t, thread);
+    }
+  }
   async start() {
+    if (this.allowlist) { this.admitted = readAdmitted(this.allowlist); watchFile(this.allowlist, { interval: 2000 }, () => this.readmit()); }
     await privateDirectory(dirname(this.socket));
     if (await lstat(this.socket).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; }))
       throw new Error(`Codex proxy socket already exists: ${this.socket}`);
@@ -121,13 +136,14 @@ export class Codex implements Adapter {
     // Codex loads an ephemeral title-helper thread beside the visible one. It is not a peer, and it must not
     // replace the tunnel's real refusal reason or unbind the visible thread it serves.
     if (thread.ephemeral || thread.threadSource === 'thread_title') return;
+    t.untested = undefined;
     if (!t.initialized || !thread.id) {
       this.unbind(t); refuse('INELIGIBLE_THREAD', 'thread is uninitialized or has no id'); return;
     }
-    if (typeof thread.cliVersion !== 'string' || !/^0\.16[234]\./.test(thread.cliVersion)) {
-      this.unbind(t);
+    if (!codexAdmitted(thread.cliVersion, this.admitted)) {
+      this.unbind(t); t.untested = thread;
       this.versions.add(thread.cliVersion); this.diagnostic(`Codex ${thread.cliVersion} not validated; native joining refused`);
-      refuse('UNTESTED_VERSION', `Codex ${thread.cliVersion ?? 'unknown'} is outside the tested 0.162.x–0.164.x range`); return;
+      refuse('UNTESTED_VERSION', `Codex ${thread.cliVersion ?? 'unknown'} is outside the tested ${admittedRange(this.admitted)} range`); return;
     }
     if (t.current !== thread.id) this.unbind(t);
     t.current = thread.id;
@@ -224,6 +240,7 @@ export class Codex implements Adapter {
   }
   async close() {
     this.stopping = true;
+    if (this.allowlist) unwatchFile(this.allowlist);
     for (const t of this.tunnels) { t.close(); t.upstream.terminate(); t.downstream.terminate(); }
     await new Promise<void>(resolve => this.server ? this.server.close(() => resolve()) : resolve());
     if (this.inode !== undefined) await removeOwnedSocket(this.socket, this.inode);
