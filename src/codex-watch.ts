@@ -4,7 +4,7 @@
 // it waits for the owner. Any other failure is retried on the next run.
 // Usage: node dist/codex-watch.js [--force <version>] [--baseline <version>] [--reset <version>]
 import { spawn } from 'node:child_process';
-import { cpSync, linkSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
+import { cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
   readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -109,27 +109,21 @@ export const statusFile = (state: string) => join(state, 'codex-watch.json');
 export const readStatus = (state: string): Record<string, Entry> => readJSON(statusFile(state), { versions: {} }).versions ?? {};
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e.code === 'EPERM'; } };
-/** One exclusive run; a second concurrent run returns at once. The lock appears with its pid already written
- * (hard link of a complete file), so no reader ever sees it empty. A lock whose holder is dead is moved aside
- * before it is judged, so a racing run can never delete a lock that was just taken. */
+/** One exclusive run; a concurrent run returns at once. Each run first registers its own claim (named by its pid)
+ * and then lists the claims: it proceeds only if no other claim belongs to a live process. Of two runs that both
+ * proceeded, the later registration would have been listed by the other, so at most one proceeds (two exact
+ * contemporaries may both back off; the next trigger runs). Only claims of dead processes are ever removed. */
 export function lock(state: string): (() => void) | undefined {
-  const file = join(state, 'codex-watch.lock'), mine = `${file}.${process.pid}.${randomUUID()}`;
-  writeFileSync(mine, String(process.pid), { mode: 0o600 });
-  try {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try { linkSync(mine, file); return () => { try { if (readFileSync(file, 'utf8') === String(process.pid)) unlinkSync(file); } catch { /* gone */ } }; }
-      catch (e: any) { if (e.code !== 'EEXIST') throw e; }
-      let held: number;
-      try { held = Number(readFileSync(file, 'utf8')); } catch { continue; } // released meanwhile
-      if (held && alive(held)) return undefined;
-      const aside = `${file}.stale.${process.pid}.${randomUUID()}`;
-      try { renameSync(file, aside); } catch { continue; } // another run moved it first
-      const moved = Number(readFileSync(aside, 'utf8'));
-      if (moved && alive(moved)) { try { linkSync(aside, file); } catch { /* a newer holder exists */ } unlinkSync(aside); return undefined; }
-      unlinkSync(aside);
-    }
-    return undefined;
-  } finally { unlinkSync(mine); }
+  const dir = join(state, 'codex-watch.claims'); mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const mine = join(dir, `${process.pid}.${randomUUID()}`); writeFileSync(mine, '', { mode: 0o600 });
+  const release = () => { try { unlinkSync(mine); } catch { /* gone */ } };
+  for (const claim of readdirSync(dir)) {
+    if (join(dir, claim) === mine) continue;
+    const pid = Number(claim.split('.')[0]);
+    if (pid && alive(pid)) { release(); return undefined; }
+    try { unlinkSync(join(dir, claim)); } catch { /* removed by another run */ }
+  }
+  return release;
 }
 
 export async function watchOnce(o: Options): Promise<void> {

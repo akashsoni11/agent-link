@@ -1,8 +1,7 @@
 ## Findings
-- [FIXED] Schema comparison accepted changed definitions without approval — BRIEF.md:15–21 now records the owner-approved replacement #5, permits the specified compatible changes, and updates the gate constraint accordingly.
-- [FIXED] Live checks wrote session rollouts outside the project — BRIEF.md:23 explicitly records the owner’s exception accepting Codex live-check rollouts under `~/.codex/sessions/`, including leaving them in place.
+- [NOT FIXED] Watcher runs can overlap — `src/codex-watch.ts:126–128`: deterministic in-memory interleaving of the compiled lock code reproduced two successful holders. A reads a stale PID; B replaces the stale lock and acquires; A renames B’s live lock aside; C acquires; A’s restoration fails with EEXIST. B and C both remain active. The empty-file window is fixed, but mutual exclusion still fails.
 
 ## New problems from the fixes
 - none
 
-VERDICT: PASS
+VERDICT: BLOCK

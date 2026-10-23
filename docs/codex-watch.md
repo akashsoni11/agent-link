@@ -27,7 +27,7 @@ approved the release by hand. `dist/codex-watch.js` does that approval on the sa
 | anything else fails (Superset closed, flake, timeout, missing binary) | Status `retrying`; the next run tries again. Notification only on the 3rd consecutive failure. |
 
 Admission is per exact release (0.165.0 does not admit 0.165.1; that release is qualified on its own).
-Runs never overlap (`<state>/codex-watch.lock`). The run log is `<state>/codex-watch.log`.
+Runs never overlap (claims in `<state>/codex-watch.claims/`; a run that sees another live run exits). The run log is `<state>/codex-watch.log`.
 
 ## Install (owner action)
 

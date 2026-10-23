@@ -73,9 +73,9 @@ test('watcher: runs never overlap, and a lock left by a dead process is taken ov
   const f = await fixture(t); f.live = 'pass'; f.slow = 300;
   await Promise.all([f.once(), f.once()]);
   assert.deepEqual(f.ran.filter(([s]) => s === 'compare').length, 1);
-  assert.equal(existsSync(join(f.state, 'codex-watch.lock')), false);
+  assert.deepEqual(readdirSync(join(f.state, 'codex-watch.claims')), []);
   await f.install('app-server-daemon', '0.166.0');
-  await writeFile(join(f.state, 'codex-watch.lock'), '999999'); f.slow = 0;
+  await writeFile(join(f.state, 'codex-watch.claims', '999999.dead'), ''); f.slow = 0;
   await f.once();
   assert.equal(readStatus(f.state)['0.166.0'].state, 'admitted');
 });
@@ -95,30 +95,35 @@ test('watcher: the baseline is the newest admitted release below the candidate',
   assert.equal(baselineFor('0.165.0', ['0.161.0'], []), undefined);
 });
 
-test('watcher lock: a live holder keeps it, a dead one is taken over, and racing processes never overlap', async t => {
+test('watcher lock: live claims block, dead ones are cleared, and racing processes never overlap', async t => {
   const f = await fixture(t); await mkdir(f.state, { recursive: true });
-  const file = join(f.state, 'codex-watch.lock');
+  const claims = join(f.state, 'codex-watch.claims');
   const holder = spawn('sleep', ['30']); t.after(() => holder.kill());
-  await writeFile(file, String(holder.pid));
-  assert.equal(lock(f.state), undefined); assert.equal(await readFile(file, 'utf8'), String(holder.pid));
-  await writeFile(file, '999999');
-  const unlock = lock(f.state); assert.ok(unlock); assert.equal(await readFile(file, 'utf8'), String(process.pid));
-  unlock(); assert.equal(existsSync(file), false);
-  // Eight processes start together against a stale lock; each holds what it gets for 200 ms.
-  await writeFile(file, '999999');
-  const child = `import { lock } from ${JSON.stringify(resolve('dist/codex-watch.js'))};
-    while (Date.now() < ${Date.now() + 1500}) {}
-    const unlock = lock(${JSON.stringify(f.state)}); const start = Date.now();
-    if (unlock) { while (Date.now() < start + 200) {} unlock(); }
-    console.log(JSON.stringify(unlock ? [start, Date.now()] : null));`;
-  const results = await Promise.all(Array.from({ length: 8 }, () => new Promise((ok, fail) => {
-    const p = spawn(process.execPath, ['--input-type=module', '-e', child]); let out = '';
-    p.stdout.on('data', d => { out += d; }); p.on('close', code => code === 0 ? ok(JSON.parse(out)) : fail(new Error(`exit ${code}`)));
-  })));
-  const holds = results.filter(Boolean).sort((a, b) => a[0] - b[0]);
-  assert.ok(holds.length >= 1);
-  for (let i = 1; i < holds.length; i++) assert.ok(holds[i][0] >= holds[i - 1][1], `overlapping holds: ${JSON.stringify(holds)}`);
-  assert.deepEqual(readdirSync(f.state).filter(n => n.startsWith('codex-watch.lock')), [], 'no lock or temp files left');
+  await mkdir(claims, { recursive: true }); await writeFile(join(claims, `${holder.pid}.other`), '');
+  assert.equal(lock(f.state), undefined, 'a live claim blocks');
+  assert.deepEqual(readdirSync(claims), [`${holder.pid}.other`], 'the blocked run withdrew its own claim');
+  holder.kill(); await new Promise(r => holder.once('exit', r));
+  await writeFile(join(claims, '999999.dead'), '');
+  const unlock = lock(f.state); assert.ok(unlock, 'dead claims never block');
+  assert.equal(readdirSync(claims).length, 1, 'dead claims were removed');
+  assert.equal(lock(f.state), undefined, 'a held lock blocks a second run in the same process');
+  unlock(); assert.deepEqual(readdirSync(claims), []);
+  // Eight processes start together; each holds what it gets for 200 ms. Never two at once.
+  for (let round = 0; round < 3; round++) {
+    const child = `import { lock } from ${JSON.stringify(resolve('dist/codex-watch.js'))};
+      while (Date.now() < ${Date.now() + 1500}) {}
+      const unlock = lock(${JSON.stringify(f.state)}); const start = Date.now();
+      if (unlock) { while (Date.now() < start + 200) {} unlock(); }
+      console.log(JSON.stringify(unlock ? [start, Date.now()] : null));`;
+    const results = await Promise.all(Array.from({ length: 8 }, () => new Promise((ok, fail) => {
+      const p = spawn(process.execPath, ['--input-type=module', '-e', child]); let out = '';
+      p.stdout.on('data', d => { out += d; }); p.on('close', code => code === 0 ? ok(JSON.parse(out)) : fail(new Error(`exit ${code}`)));
+    })));
+    const holds = results.filter(Boolean).sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < holds.length; i++) assert.ok(holds[i][0] >= holds[i - 1][1], `overlapping holds: ${JSON.stringify(holds)}`);
+    assert.deepEqual(readdirSync(claims), [], 'no claims left');
+  }
+  assert.ok(lock(f.state), 'free again after the races');
 });
 
 test('watcher: a comparison that crashes is retried, not sent to the owner', async t => {
