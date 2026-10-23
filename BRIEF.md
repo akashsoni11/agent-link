@@ -38,3 +38,6 @@ A launchd job runs it when Codex's install changes and every 3 hours.
 - A session re-admitted after an allowlist change joins with activity "unknown" until Codex's next status event.
 
 ## Working notes
+- Gate: `src/admitted.ts` (built-in 0.162.x–0.164.x + exact releases in `<state>/codex-admitted.json`); `Codex` watches the file (watchFile, 2 s) and re-binds tunnels whose last real thread was refused UNTESTED_VERSION. `hello.tested.codex` = newest admitted.
+- Watcher: `src/codex-watch.ts`; steps spawn the existing evidence scripts; `AGENT_LINK_QUALIFY` makes their isolated proxy/daemon admit the candidate. `compare-codex.mjs` reads saved surfaces (`AGENT_LINK_SURFACES`) when a baseline binary is gone (the daemon install keeps only two releases); exit 2 = could not read → retried, not "differs".
+- Pre-existing flake fixed: owner-api subscription test assumed the resume event is the stream's last event; a released delivery attempt can follow it. It failed on the pre-change commit too (`suite-before-change`), alone and in the suite; now asserts a resume event arrives after the timeout.

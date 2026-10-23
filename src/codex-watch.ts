@@ -78,7 +78,8 @@ export const defaultSteps: Step[] = [
     const r = await run(ctx, 'compare', ['scripts/compare-codex.mjs', ctx.baseline, c.version],
       { AGENT_LINK_SURFACES: join(ctx.state, 'codex-surface'), CODEX_PACKAGES: ctx.packages }, 5 * 60_000);
     if (r.code === 0) return { ok: true, detail: `unchanged vs ${ctx.baseline}`, surface: /^SURFACE (.+)$/m.exec(r.output)?.[1] };
-    if (r.code === 1) return { ok: false, differs: true, detail: `differs from ${ctx.baseline}:\n${r.output.split('\n').filter(l => l.startsWith('FAIL')).join('\n')}` };
+    const fails = r.output.split('\n').filter(l => l.startsWith('FAIL ')).map(l => l.slice(5));
+    if (r.code === 1) return { ok: false, differs: true, detail: `differs from ${ctx.baseline}: ${fails.join('; ')}\n${fails.map(f => `FAIL ${f}`).join('\n')}` };
     return { ok: false, detail: `comparison could not run (exit ${r.code}): ${tail(r.output)}` };
   } },
   // Only meaningful for the release the owner's daemon serves: its threads report that version.

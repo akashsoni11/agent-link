@@ -20,7 +20,8 @@ Owner composition (`owner.send`) is deferred pending its frame-policy decision.
 - Node **>=22.13** and npm. Node 22 may print an experimental SQLite warning.
 - The native discovery used here was observed on macOS (`ps`, `lsof`, Unix sockets); the optional
   persistent service template is macOS launchd-specific.
-- Codex **0.162.x**, **0.163.x** or **0.164.x** (live evidence: **0.162.1**, **0.163.0**, **0.164.0**) and Grok
+- Codex **0.162.x**, **0.163.x** or **0.164.x**, plus any release the optional Codex watcher admitted on the same
+  evidence (`<state>/codex-admitted.json`; [`docs/codex-watch.md`](docs/codex-watch.md)) (live evidence: **0.162.1**, **0.163.0**, **0.164.0**) and Grok
   **1.0.52**. Native joining is version-gated on the app-server's version (`thread.cliVersion`); do not assume newer
   releases work without validation. 0.163.0 was admitted after `node scripts/compare-codex.mjs 0.162.1 0.163.0`
   found the relied-upon app-server protocol and launcher subcommands unchanged (only additive read-state methods)
@@ -67,6 +68,7 @@ before installing; merge existing TOML sections rather than duplicating them.
 | `agent-link-codex.zsh` | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex` and `codex`. |
 | `superset-preset.json` | Optionally create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
 | `local.agent-link.daemon.plist` | Optionally install/load the service yourself, instead of running the foreground daemon. Create the chosen state directory with mode 0700 **before** loading: launchd opens its logs first. |
+| `local.agent-link.codex-watch.plist` | Optionally install/load the Codex watcher ([`docs/codex-watch.md`](docs/codex-watch.md)): it qualifies and admits new Codex releases when Codex updates and every 3 hours, running live checks in Superset. |
 
 For example, after review, the optional launchd installation is an owner-run operation:
 
@@ -296,6 +298,7 @@ do not run them as an ordinary unit-test step.
 
 - [`docs/owner-api.md`](docs/owner-api.md): versioned app socket contract, cursors/events, explicit owner resolution and audit.
 - [`docs/launcher.md`](docs/launcher.md): generated artifacts, exact argv rules and local test limits.
+- [`docs/codex-watch.md`](docs/codex-watch.md): automatic qualification and admission of new Codex releases.
 - [`docs/findings-2026-10-15-remote.md`](docs/findings-2026-10-15-remote.md): Codex top-level identity metadata, remote cwd and folder trust.
 - [`docs/findings-2026-10-15-lifecycle.md`](docs/findings-2026-10-15-lifecycle.md): why saved threads/MCP process lifetime alone cannot prove a visible TUI.
 - [`docs/design-overview.md`](docs/design-overview.md), [`docs/diagrams/`](docs/diagrams/): revision-4 design background; dated proposal text is not current validation status.

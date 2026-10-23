@@ -116,7 +116,8 @@ test('subscription: ordered replay, native changes, idle lifetime, resync and bo
   replay.conn.destroy();
   await sleep(10_100);
   const count = s.events.length; await f.api('resume');
-  await until(() => s.events.length > count && s.events.at(-1).type === 'paused', 'stream survives one-shot timeout');
+  // Resuming can also release a queued delivery attempt, so the resume event need not be the last one.
+  await until(() => s.events.slice(count).some(e => e.type === 'paused'), 'stream survives one-shot timeout');
   s.conn.destroy(); await f.api('pause');
 
   const cursor = (await f.api('hello')).seq;
