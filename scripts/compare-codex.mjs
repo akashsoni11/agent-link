@@ -2,8 +2,10 @@
 // app-server protocol surface and launcher subcommands agent-link relies on. Additive protocol changes are
 // reported but allowed; any change to a relied-upon definition or method fails.
 // Usage: node scripts/compare-codex.mjs <old-version> <new-version>
+// A release whose binary is gone is read from AGENT_LINK_SURFACES/<version>, the snapshot the watcher saved
+// when it admitted it. Exit: 0 unchanged where relied upon, 1 differs, 2 a release could not be read.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { codexPassthrough } from '../dist/install.js';
@@ -11,22 +13,39 @@ import { codexPassthrough } from '../dist/install.js';
 const [before, after] = process.argv.slice(2);
 if (!before || !after) { console.error('usage: compare-codex.mjs <old-version> <new-version>'); process.exit(2); }
 // The managed app-server daemon can update before the standalone CLI does, so either install may hold a release.
-const bin = v => ['standalone', 'app-server-daemon'].map(p => join(homedir(), '.codex/packages', p, 'releases',
+const packages = process.env.CODEX_PACKAGES ?? join(homedir(), '.codex/packages');
+const bin = v => ['standalone', 'app-server-daemon'].map(p => join(packages, p, 'releases',
   `${v}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/bin/codex`)).find(existsSync) ?? `codex ${v} not installed`;
 const out = resolve('.build/schema-cmp');
 let failed = false;
 const fail = message => { failed = true; console.log(`FAIL ${message}`); };
 
-function schemas(v) {
-  const dir = join(out, v); rmSync(dir, { recursive: true, force: true });
-  execFileSync(bin(v), ['app-server', 'generate-json-schema', '--experimental', '--out', dir], { stdio: 'ignore' });
+// Exactly the files read below; a saved snapshot is these files.
+const SURFACE_FILES = ['codex_app_server_protocol.v2.schemas.json', 'codex_app_server_protocol.schemas.json',
+  'ClientRequest.json', 'ServerNotification.json', 'ServerRequest.json', 'help.txt', 'version.txt'];
+function surface(v) {
+  if (existsSync(bin(v))) {
+    const dir = join(out, v); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+    execFileSync(bin(v), ['app-server', 'generate-json-schema', '--experimental', '--out', dir], { stdio: 'ignore' });
+    writeFileSync(join(dir, 'help.txt'), execFileSync(bin(v), ['--help'], { encoding: 'utf8' }));
+    writeFileSync(join(dir, 'version.txt'), execFileSync(bin(v), ['--version'], { encoding: 'utf8' }).trim());
+    return dir;
+  }
+  const saved = process.env.AGENT_LINK_SURFACES && join(process.env.AGENT_LINK_SURFACES, v);
+  if (saved && SURFACE_FILES.every(f => existsSync(join(saved, f)))) return saved;
+  console.log(`ERROR Codex ${v}: no binary and no saved surface`); process.exit(2);
+}
+function schemas(dir) {
   const read = f => JSON.parse(readFileSync(join(dir, f), 'utf8'));
   const methods = s => (s.oneOf ?? s.anyOf).map(x => x.properties.method.enum[0]);
   return { v2: read('codex_app_server_protocol.v2.schemas.json').definitions, all: read('codex_app_server_protocol.schemas.json').definitions,
-    client: methods(read('ClientRequest.json')), notifications: methods(read('ServerNotification.json')), requests: methods(read('ServerRequest.json')) };
+    client: methods(read('ClientRequest.json')), notifications: methods(read('ServerNotification.json')), requests: methods(read('ServerRequest.json')),
+    help: readFileSync(join(dir, 'help.txt'), 'utf8'), version: readFileSync(join(dir, 'version.txt'), 'utf8').trim() };
 }
-const a = schemas(before), b = schemas(after);
-console.log(`Codex ${execFileSync(bin(before), ['--version'], { encoding: 'utf8' }).trim()} vs ${execFileSync(bin(after), ['--version'], { encoding: 'utf8' }).trim()}`);
+const dirs = [surface(before), surface(after)];
+const a = schemas(dirs[0]), b = schemas(dirs[1]);
+console.log(`Codex ${a.version} vs ${b.version}`);
+console.log(`SURFACE ${dirs[1]}`);
 
 // src/codex.ts: thread.{id,cwd,cliVersion,ephemeral,threadSource,status.type,name}; start/resume/fork results;
 // thread/read; turn/start; turn/started|completed; thread/status/changed; item/completed agentMessage final_answer;
@@ -82,18 +101,18 @@ console.log('server requests', JSON.stringify(diffList(a.requests, b.requests)))
 if (defs.removed.length) fail(`definitions removed: ${defs.removed}`);
 
 // Launcher: every subcommand of the new release must be classified exactly as before.
-function subcommands(v) {
-  const help = execFileSync(bin(v), ['--help'], { encoding: 'utf8' });
+function subcommands(help) {
   const block = help.split(/\nCommands:\n/)[1].split(/\n\n/)[0];
   return block.split('\n').map(l => /^  (\S+)/.exec(l)?.[1]).filter(Boolean); // wrapped descriptions are indented further
 }
-const sa = subcommands(before), sb = subcommands(after);
+const sa = subcommands(a.help), sb = subcommands(b.help);
 console.log('subcommands', JSON.stringify(diffList(sa, sb)));
 // A new subcommand is allowed only once the launcher classifies it (checked below); a removed one fails.
 if (sa.some(c => !sb.includes(c))) fail('documented subcommands removed');
 const tui = ['resume', 'fork'];
 for (const c of sb) if (!tui.includes(c) && !codexPassthrough.includes(c)) fail(`subcommand ${c} is neither TUI nor passthrough`);
 for (const c of ['responses-api-proxy', 'stdio-to-uds', 'execpolicy']) {
+  if (!existsSync(bin(after))) { console.log(`hidden subcommand ${c}: not checked (no ${after} binary)`); continue; }
   try { execFileSync(bin(after), [c, '--help'], { stdio: 'ignore' }); } catch { fail(`hidden subcommand ${c} gone`); }
 }
 console.log(failed ? 'RESULT: differs' : 'RESULT: relied-upon surface unchanged');

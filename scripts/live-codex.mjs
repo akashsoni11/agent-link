@@ -15,6 +15,9 @@ const state = resolve('.build/live', `cx-${Date.now()}`); mkdirSync(state, { rec
 const backend = join(state, 'up.sock'), tools = join(state, 'tools.sock'), proxy = join(state, 'codex.sock');
 const tag = `CODEX_SLICE_${Date.now()}`;
 writeFileSync(join(state, 'config.json'), JSON.stringify({ codex: { backend }, peers: false, grok: false }));
+// AGENT_LINK_QUALIFY=<version>: the watcher is qualifying that release, so this isolated daemon admits it.
+if (process.env.AGENT_LINK_QUALIFY) writeFileSync(join(state, 'codex-admitted.json'),
+  JSON.stringify({ versions: [{ version: process.env.AGENT_LINK_QUALIFY, admitted_at: new Date().toISOString(), evidence: 'qualifying' }] }));
 const env = { ...process.env, AGENT_LINK_STATE: state };
 const fd = openSync(join(state, 'runtime.log'), 'a');
 const server = spawn('codex', ['app-server', '--listen', `unix://${backend}`,

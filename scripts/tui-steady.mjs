@@ -4,7 +4,7 @@
 // --plugin-list: the plugin/list reply through the proxy must equal the direct reply in size.
 // --joins: additionally, the TUI's thread must join the network (not be refused, e.g. UNTESTED_VERSION).
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -20,7 +20,10 @@ assert.ok(existsSync(backend), `no running Codex app-server at ${backend} (run: 
 const dir = resolve('.build/t', `ts-${Date.now()}`); mkdirSync(dir, { recursive: true, mode: 0o700 });
 process.on('exit', () => rmSync(dir, { recursive: true, force: true })); // also after a failed assertion
 const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
-const proxy = new Codex(store, router, join(dir, 'proxy.sock'), backend, () => {});
+// AGENT_LINK_QUALIFY=<version>: the watcher is qualifying that release, so this isolated proxy admits it.
+const qualify = process.env.AGENT_LINK_QUALIFY;
+if (qualify) writeFileSync(join(dir, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: qualify, admitted_at: new Date().toISOString(), evidence: 'qualifying' }] }));
+const proxy = new Codex(store, router, join(dir, 'proxy.sock'), backend, () => {}, qualify ? join(dir, 'codex-admitted.json') : undefined);
 await proxy.start(); router.adapters.set('codex', proxy);
 const done = async code => { await proxy.close(); store.close(); process.exit(code); };
 
