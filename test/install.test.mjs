@@ -8,7 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { templates } from '../dist/install.js';
 
 const node = process.execPath;
@@ -126,4 +127,20 @@ test('templates: pure, and every config file parses back to the intended absolut
   assert.equal(job.StandardErrorPath, join(state, 'agentlinkd.log'));
 
   assert.deepEqual(JSON.parse(files['superset-preset.json']).commands, ['agent_link_codex']);
+});
+
+test('templates: the Codex watch job runs on install changes and every 3 hours', t => {
+  const { base, root, state, files } = setup(t);
+  const plist = join(base, 'local.agent-link.codex-watch.plist'); writeFileSync(plist, files['local.agent-link.codex-watch.plist']);
+  execFileSync('plutil', ['-lint', plist]);
+  const job = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }));
+  assert.equal(job.Label, 'local.agent-link.codex-watch');
+  assert.deepEqual(job.ProgramArguments, [node, join(root, 'dist', 'codex-watch.js')]);
+  assert.deepEqual(job.WatchPaths, ['app-server-daemon', 'standalone'].map(p => join(homedir(), '.codex', 'packages', p)));
+  assert.equal(job.StartInterval, 10800); assert.equal(job.RunAtLoad, true); assert.equal(job.KeepAlive, undefined);
+  assert.equal(job.EnvironmentVariables.AGENT_LINK_STATE, state); assert.equal(job.WorkingDirectory, root);
+  const path = job.EnvironmentVariables.PATH.split(':');
+  assert.equal(path[0], dirname(node), 'the same node as the daemon');
+  assert.ok(path.indexOf(join(homedir(), '.local', 'bin')) < path.indexOf(join(homedir(), '.superset', 'bin')), "the owner's codex before Superset's wrapper");
+  assert.ok(path.includes('/usr/bin'));
 });

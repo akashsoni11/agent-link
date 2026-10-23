@@ -16,6 +16,7 @@ const valued = ['-c', '--config', '--enable', '--disable', '--remote-auth-token-
   '--local-provider', '-p', '--profile', '-s', '--sandbox', '--add-dir', '-a', '--ask-for-approval'];
 
 export const launchdLabel = 'local.agent-link.daemon';
+export const watchLabel = 'local.agent-link.codex-watch';
 export const codexServerName = 'agent-link';
 
 function checked(path: string, what: string) {
@@ -156,6 +157,38 @@ use_leader = true
   <key>ThrottleInterval</key><integer>10</integer>
   <key>StandardOutPath</key><string>${xml(join(state, 'agentlinkd.log'))}</string>
   <key>StandardErrorPath</key><string>${xml(join(state, 'agentlinkd.log'))}</string>
+</dict>
+</plist>
+`,
+    // Live checks drive real TUIs in Superset; ~/.local/bin precedes ~/.superset/bin so `codex` is the owner's own.
+    [`${watchLabel}.plist`]: `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- agent-link: qualifies and admits new Codex releases (src/codex-watch.ts) when Codex's install changes
+     and every 3 hours. Copy to ~/Library/LaunchAgents/ and load with launchctl (owner action). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${watchLabel}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xml(node)}</string>
+    <string>${xml(dist('codex-watch.js'))}</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>AGENT_LINK_STATE</key><string>${xml(state)}</string>
+    <key>PATH</key><string>${xml([path.split(':')[0], join(homedir(), '.local', 'bin'), join(homedir(), '.superset', 'bin'), ...path.split(':').slice(1)]
+      .filter((p, n, all) => all.indexOf(p) === n).join(':'))}</string>
+  </dict>
+  <key>WorkingDirectory</key><string>${xml(root)}</string>
+  <key>WatchPaths</key>
+  <array>
+    <string>${xml(join(homedir(), '.codex', 'packages', 'app-server-daemon'))}</string>
+    <string>${xml(join(homedir(), '.codex', 'packages', 'standalone'))}</string>
+  </array>
+  <key>StartInterval</key><integer>10800</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>${xml(join(state, 'codex-watch.out.log'))}</string>
+  <key>StandardErrorPath</key><string>${xml(join(state, 'codex-watch.out.log'))}</string>
 </dict>
 </plist>
 `,
