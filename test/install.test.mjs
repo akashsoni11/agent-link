@@ -75,7 +75,7 @@ test('launcher: TUI launches attach to the proxy in the caller folder; other com
     assert.deepEqual(r.calls.filter(c => c.kind === 'ensure').map(c => [c.argv, c.state]), [[['ensure'], state]]);
   }
   for (const args of [['exec', 'do it'], ['e', 'x'], ['login'], ['--help'], ['-V'], ['resume', '--help'],
-    ['app-server', 'daemon', 'stop'], ['mcp', 'list'], ['-m', 'o3', 'review'], ['execpolicy', 'check'],
+    ['app-server', 'daemon', 'stop'], ['mcp', 'list'], ['-m', 'o3', 'review'], ['execpolicy', 'check'], ['migrate-nfs-db', '--staging-dir', '/tmp'],
     ['--remote', 'ws://other:1'], ['--no-daemon', 'hi'], ['resume', '--remote=unix://', '--last']]) {
     const r = run(args);
     assert.deepEqual(r.calls.map(c => [c.kind, c.argv]), [['codex', args]], JSON.stringify(args));

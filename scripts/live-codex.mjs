@@ -22,7 +22,8 @@ const server = spawn('codex', ['app-server', '--listen', `unix://${backend}`,
   '-c', `mcp_servers.agent-link.args=${JSON.stringify([resolve('dist/mcp.js')])}`,
   '-c', `mcp_servers.agent-link.env.AGENT_LINK_STATE=${JSON.stringify(state)}`,
   '-c', 'mcp_servers.agent-link.default_tools_approval_mode="approve"',
-  ...(lifecycle ? ['-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"'] : [])], { cwd: nativeCwd, env, stdio: ['ignore', fd, fd] });
+  // Approvals go to the human here even when the owner's config routes them to Codex's auto_review subagent.
+  ...(lifecycle ? ['-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"', '-c', 'approvals_reviewer="user"'] : [])], { cwd: nativeCwd, env, stdio: ['ignore', fd, fd] });
 const daemon = spawn(process.execPath, ['dist/daemon.js'], { env, stdio: ['ignore', fd, fd] });
 const cli = (...args) => JSON.parse(execFileSync('superset', [...args, '--json'], { encoding: 'utf8', timeout: 30_000 }));
 const workspace = cli('workspaces', 'list', '--local').find(w => w.worktreePath === root)?.id;
@@ -36,9 +37,10 @@ async function until(fn, timeout = 120000) {
   while (Date.now() < end) { try { const value = await fn(); if (value) return value; } catch (e) { last = e; } await sleep(500); }
   throw new Error(`timed out: ${last ?? 'condition not reached'}`);
 }
+// The update check is off per run: a pending Codex update holds the TUI on its update prompt before it connects.
 function pane(prompt, subcommand = '', thread = '') {
   const result = cli('terminals', 'create', '--local', '--workspace', workspace, '--cwd', nativeCwd,
-    '--command', `exec codex ${subcommand} --remote ${quote(`unix://${proxy}`)} ${resumeFork ? `-C ${quote(nativeCwd)} ` : ''}${lifecycle ? '--ask-for-approval on-request --sandbox read-only ' : ''}${thread ? quote(thread) + ' ' : ''}${prompt ? quote(prompt) : ''}`);
+    '--command', `exec codex ${subcommand} -c check_for_update_on_startup=false --remote ${quote(`unix://${proxy}`)} ${resumeFork ? `-C ${quote(nativeCwd)} ` : ''}${lifecycle ? `--ask-for-approval on-request --sandbox read-only -c ${quote('approvals_reviewer="user"')} ` : ''}${thread ? quote(thread) + ' ' : ''}${prompt ? quote(prompt) : ''}`);
   const id = result.terminalId ?? result.id; assert.ok(id); panes.push(id); return id;
 }
 try {

@@ -112,15 +112,16 @@ async function scripted(t) {
   return f;
 }
 
-test('native Codex proxy: version gate admits tested 0.162.x and 0.163.x only', async t => {
+test('native Codex proxy: version gate admits tested 0.162.x–0.164.x only', async t => {
   const f = await scripted(t);
-  for (const [native, version, joins] of [['v162', '0.162.1', true], ['v163', '0.163.0', true], ['v164', '0.164.0', false], ['v161', '0.161.0', false]]) {
+  for (const [native, version, joins] of [['v162', '0.162.1', true], ['v163', '0.163.0', true], ['v164', '0.164.0', true], ['v165', '0.165.0', false], ['v161', '0.161.0', false]]) {
     const tui = await f.tui(); await tui.rpc('initialize', { clientInfo: { name: native } });
     f.replies.push(f.thread(native, version, { ephemeral: false })); await tui.rpc('thread/start');
     if (joins) await until(() => f.store.endpoints().find(e => e.native === native && e.joined));
     else {
       const c = await until(() => f.store.candidates().find(c => c.native === native));
       assert.equal(c.code, 'UNTESTED_VERSION'); assert.match(c.reason, new RegExp(version.replaceAll('.', '\\.')));
+      assert.match(c.reason, /0\.162\.x–0\.164\.x/);
       assert.equal(f.store.endpoints().some(e => e.native === native), false);
     }
   }

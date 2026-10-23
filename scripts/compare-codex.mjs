@@ -3,14 +3,16 @@
 // reported but allowed; any change to a relied-upon definition or method fails.
 // Usage: node scripts/compare-codex.mjs <old-version> <new-version>
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { codexPassthrough } from '../dist/install.js';
 
 const [before, after] = process.argv.slice(2);
 if (!before || !after) { console.error('usage: compare-codex.mjs <old-version> <new-version>'); process.exit(2); }
-const bin = v => join(homedir(), '.codex/packages/standalone/releases', `${v}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/bin/codex`);
+// The managed app-server daemon can update before the standalone CLI does, so either install may hold a release.
+const bin = v => ['standalone', 'app-server-daemon'].map(p => join(homedir(), '.codex/packages', p, 'releases',
+  `${v}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/bin/codex`)).find(existsSync) ?? `codex ${v} not installed`;
 const out = resolve('.build/schema-cmp');
 let failed = false;
 const fail = message => { failed = true; console.log(`FAIL ${message}`); };
@@ -33,10 +35,30 @@ const relied = ['Thread', 'ThreadStatus', 'ThreadSource', 'ThreadStartResponse',
   'ThreadReadParams', 'TurnStartParams', 'TurnStartResponse', 'UserInput', 'Turn', 'TurnStatus', 'TurnStartedNotification',
   'TurnCompletedNotification', 'ThreadStatusChangedNotification', 'ItemCompletedNotification', 'ThreadItem', 'MessagePhase',
   'ThreadUnsubscribeParams', 'TurnSteerParams', 'TurnInterruptParams'];
+// Descriptions are documentation. Optional properties added beside unchanged ones are harmless: agent-link
+// only builds params from properties it knows and only reads fields it knows.
+const bare = x => JSON.stringify(x, (k, v) => k === 'description' ? undefined : v);
+const additive = [];
+function compatible(k, x, y) {
+  if (bare(x) === bare(y)) { if (JSON.stringify(x) !== JSON.stringify(y)) additive.push(`${k}: descriptions`); return true; }
+  if (!x.properties || !y.properties || bare({ ...x, properties: 0 }) !== bare({ ...y, properties: 0 })) return false;
+  const added = Object.keys(y.properties).filter(p => !(p in x.properties));
+  if (Object.keys(x.properties).some(p => bare(x.properties[p]) !== bare(y.properties[p]))) return false;
+  additive.push(`${k}: optional ${added.join(', ')}`); return true;
+}
+// ThreadItem is a union: agent-link reads only the agentMessage variant (item/completed final answer).
+const variants = d => Object.fromEntries(d.oneOf.map(v => [v.properties.type.enum[0], v]));
 for (const k of relied) {
   if (!a.v2[k]) fail(`${k} absent in ${before}`);
-  else if (JSON.stringify(a.v2[k]) !== JSON.stringify(b.v2[k])) fail(`${k} changed`);
+  else if (k === 'ThreadItem') {
+    const x = variants(a.v2[k]), y = variants(b.v2[k]);
+    for (const t of Object.keys(x)) if (!y[t]) fail(`ThreadItem variant ${t} removed`);
+    if (bare(x.agentMessage) !== bare(y.agentMessage)) fail('ThreadItem agentMessage variant changed');
+    const other = Object.keys(x).filter(t => y[t] && JSON.stringify(x[t]) !== JSON.stringify(y[t]));
+    if (other.length) additive.push(`ThreadItem: unread variants ${other.join(', ')}`);
+  } else if (!compatible(k, a.v2[k], b.v2[k])) fail(`${k} changed`);
 }
+if (additive.length) console.log('relied-upon, compatible', JSON.stringify(additive));
 for (const k of ['InitializeParams', 'InitializeResponse'])
   if (JSON.stringify(a.all[k]) !== JSON.stringify(b.all[k])) fail(`${k} changed`);
 // thread/read: only result.thread is read. Additional optional siblings are harmless.
@@ -67,7 +89,8 @@ function subcommands(v) {
 }
 const sa = subcommands(before), sb = subcommands(after);
 console.log('subcommands', JSON.stringify(diffList(sa, sb)));
-if (JSON.stringify(sa) !== JSON.stringify(sb)) fail('documented subcommands changed');
+// A new subcommand is allowed only once the launcher classifies it (checked below); a removed one fails.
+if (sa.some(c => !sb.includes(c))) fail('documented subcommands removed');
 const tui = ['resume', 'fork'];
 for (const c of sb) if (!tui.includes(c) && !codexPassthrough.includes(c)) fail(`subcommand ${c} is neither TUI nor passthrough`);
 for (const c of ['responses-api-proxy', 'stdio-to-uds', 'execpolicy']) {

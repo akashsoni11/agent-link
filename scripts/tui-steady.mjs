@@ -2,6 +2,7 @@
 // Read-only: the TUI opens and idles (no prompt, no turn), the owner's launchd daemon and its proxy are untouched.
 // Default: the TUI must stay up on ONE tunnel for 12 s without "Reconnecting"/"unavailable" screens.
 // --plugin-list: the plugin/list reply through the proxy must equal the direct reply in size.
+// --joins: additionally, the TUI's thread must join the network (not be refused, e.g. UNTESTED_VERSION).
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -63,20 +64,31 @@ while True:
     if p: sys.exit(os.waitstatus_to_exitcode(st))
 `;
 const codex = existsSync(join(homedir(), '.local/bin/codex')) ? join(homedir(), '.local/bin/codex') : 'codex';
-const tui = spawn('python3', ['-c', pty, codex, '--remote', `unix://${join(dir, 'proxy.sock')}`, '-C', process.cwd()],
+// A pending Codex update otherwise holds the TUI on its update prompt before it connects (per-run override only).
+const tui = spawn('python3', ['-c', pty, codex, '-c', 'check_for_update_on_startup=false', '--remote', `unix://${join(dir, 'proxy.sock')}`, '-C', process.cwd()],
   { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
 let screen = '', exited = null; const tunnels = new Set();
 tui.stdout.on('data', d => { screen += d.toString(); });
 tui.on('exit', code => { exited = code; });
 const end = Date.now() + 12_000;
-while (Date.now() < end && exited === null) { for (const t of proxy.tunnels) tunnels.add(t); await sleep(50); }
+let joined = [], refused = [];
+while (Date.now() < end && exited === null) {
+  for (const t of proxy.tunnels) tunnels.add(t);
+  joined = store.endpoints().filter(e => e.joined && e.harness === 'codex'); refused = store.candidates();
+  await sleep(50);
+}
 try { process.kill(-tui.pid, 'SIGHUP'); await sleep(500); process.kill(-tui.pid, 'SIGKILL'); } catch { /* already gone */ }
 const plain = screen.replace(/\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '');
 const result = { tunnels: tunnels.size, exitedEarly: exited, reconnecting: (plain.match(/Reconnecting\s*to\s*server/g) ?? []).length,
-  unavailable: (plain.match(/conversation\s*is\s*(read-only\s*or\s*)?unavailable/g) ?? []).length, prompt: /Ask Codex/.test(plain) };
+  unavailable: (plain.match(/conversation\s*is\s*(read-only\s*or\s*)?unavailable/g) ?? []).length, prompt: /Ask Codex/.test(plain),
+  joined: joined.map(e => e.native), refused: refused.map(c => `${c.code}: ${c.reason}`) };
 console.log(JSON.stringify(result));
 assert.equal(result.exitedEarly, null, 'TUI exited before 12 s');
 assert.equal(result.tunnels, 1, 'TUI reconnected through the proxy');
 assert.equal(result.reconnecting + result.unavailable, 0, 'TUI showed reconnect/unavailable screens');
 assert.ok(result.prompt, 'TUI never showed its prompt');
+if (process.argv.includes('--joins')) {
+  assert.deepEqual(result.refused, [], 'the TUI thread was refused');
+  assert.equal(result.joined.length, 1, 'the TUI thread did not join');
+}
 await done(0);

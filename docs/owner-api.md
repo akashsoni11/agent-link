@@ -37,8 +37,8 @@ and exposes the wire code as `error.code`.
 | `{"method":"trace","id":"msg_..."}` | Message, attempts, notices, and `owner_actions` involving that original or resent message. |
 
 Times and TTL/window limits are milliseconds; body_max is UTF-8 bytes. Tested versions come
-from the daemon: currently Codex `0.163.x` and Grok `1.0.52`, not an assurance about later versions. `tested` is one
-prefix pattern per harness (the current release); Codex `0.162.x` is still admitted.
+from the daemon: currently Codex `0.164.x` and Grok `1.0.52`, not an assurance about later versions. `tested` is one
+prefix pattern per harness (the current release); Codex `0.162.x` and `0.163.x` are still admitted.
 `methods` lists owner calls, not authenticated MCP tools; `owner.send` is deliberately absent.
 
 ### Endpoints and diagnostics
