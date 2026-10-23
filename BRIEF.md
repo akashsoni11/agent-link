@@ -18,7 +18,7 @@ untested versions.
 5. Given the 0.163.0 and 0.164.0 binaries on disk, when `scripts/compare-codex.mjs 0.163.0 0.164.0` runs, then no relied-upon definition changes except by descriptions, optional properties added beside unchanged ones (same required set), or union variants agent-link does not read (agentMessage unchanged); relied-upon methods and server requests are all present; and every 0.164 subcommand is classified as TUI or passthrough. The same script still fails on 0.154.0 vs 0.164.0. Check: `node scripts/compare-codex.mjs 0.163.0 0.164.0`, plus `compare-negative`. (replaces #2, 2026-10-24)
 
 ## Constraints
-- Widen the gate only if examples 2–3 show no relied-upon difference; otherwise stop and report.
+- Widen the gate only if examples 3 and 5 (5 replaces 2, owner 2026-10-24) show no relied-upon difference; otherwise stop and report.
 - Do not restart the owner's launchd daemon or touch live TUIs attached to it; the owner runs the restart.
 - No writes outside this directory; live sockets/state under `.build/`. Exception (owner, 2026-10-24): Codex's own session rollouts under `~/.codex/sessions/` from the live Codex checks are accepted and left in place.
 
