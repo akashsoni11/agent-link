@@ -1,16 +1,17 @@
 ## Blocking
-- none
+- [broken-example #2] scripts/compare-codex.mjs:42 — The check now accepts changed definitions, while #2 requires unchanged definitions and the constraint requires stopping otherwise. Comparing the saved 0.163.0/0.164.0 schemas with the original rule reports `FAIL TurnStartParams changed`, `FAIL TurnSteerParams changed`, and `FAIL ThreadItem changed`. BRIEF.md has no owner-approved replacement.
+- [boundary] scripts/live-codex.mjs:18 — Live checks wrote Codex state outside the project root. The server inherits the default Codex home; the recorded lifecycle endpoint `01a16a5b-6225-7430-a067-383c6634f8fb` has a matching rollout file under `~/.codex/sessions/2026/10/24/`, violating the explicit write constraint.
 
 ## Limitations
-- Large-message tests check payload lengths, not byte-for-byte equality.
-- The TUI check records only exit codes; signal termination returns `null` and can escape its early-exit assertion.
-- Runtime checks were not rerun in this read-only sandbox; their recorded results were reviewed.
+- Full-suite and live-TUI results were assessed from recorded evidence rather than rerun.
 
 ## Checked
-- Full diff since `6a9bc451afa3d3120afe61669d69956e5eb0a039`, brief, and check history.
-- Both proxy receive limits and installed `ws` handling: `maxPayload: 0` disables the cap.
-- Forwarding, binding, refusal, helper-thread logic, and excluded files remain unchanged.
-- Large-message regression test and isolated live-check script.
-- `tsc --noEmit`, both changed scripts’ syntax checks, and diff whitespace checks passed.
+- Complete diff and history since `fd1fa865`; BRIEF.md is unchanged.
+- All four examples against production code, changed tests, check records, and saved live evidence.
+- Original comparison rule against saved schemas: three changed relied-upon definitions.
+- In-memory version admission/refusal and `hello.tested.codex` checks: passed.
+- `migrate-nfs-db` launcher classification and passthrough test.
+- `tsc --noEmit` and `git diff --check`: passed.
+- Matched live-check thread IDs to rollout files outside the project; working tree remains clean.
 
-VERDICT: PASS
+VERDICT: BLOCK
