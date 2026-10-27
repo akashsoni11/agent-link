@@ -1,7 +1,7 @@
 ## Findings
-- [NOT FIXED] Watcher runs can overlap — `src/codex-watch.ts:126–128`: deterministic in-memory interleaving of the compiled lock code reproduced two successful holders. A reads a stale PID; B replaces the stale lock and acquires; A renames B’s live lock aside; C acquires; A’s restoration fails with EEXIST. B and C both remain active. The empty-file window is fixed, but mutual exclusion still fails.
+- [FIXED] Watcher processes can overlap during lock creation — `src/codex-watch.ts:116–127` publishes PID-bearing claims and rejects live competitors. A deterministic interleaving reproduced two acquisitions before the fix and only one afterward. Temporary compilation and all 7 watcher tests passed, including three eight-process race rounds.
 
 ## New problems from the fixes
 - none
 
-VERDICT: BLOCK
+VERDICT: PASS
