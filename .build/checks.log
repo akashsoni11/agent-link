@@ -318,3 +318,10 @@
 2026-10-28T09:36:08Z	spawn-dev	1	31	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs	4b7cc6407367
 2026-10-28T09:36:54Z	spawn-dev	0	23	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs	23233aad9914
 2026-10-28T09:37:23Z	tests	0	25	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	23233aad9914
+2026-10-28T09:38:18Z	ex3	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=pinned\ name test/codex-proxy.test.mjs test/stubs.test.mjs	3001878be148
+2026-10-28T09:38:29Z	ex3-before-fix	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=pinned\ name test/codex-proxy.test.mjs test/stubs.test.mjs	3001878be148
+2026-10-28T09:38:43Z	ex3-before-fix	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=pinned\ name test/stubs.test.mjs	3001878be148
+2026-10-28T09:38:56Z	ex1	0	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=spawn\ ready test/spawn.test.mjs	3001878be148
+2026-10-28T09:38:57Z	ex2	0	16	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=spawn\ fail\|scope test/spawn.test.mjs	3001878be148
+2026-10-28T09:39:13Z	ex4	0	2	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=kill test/spawn.test.mjs	3001878be148
+2026-10-28T09:39:16Z	ex5	0	6	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=worker\ events\|busy\ wait test/spawn.test.mjs test/router.test.mjs	3001878be148

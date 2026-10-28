@@ -70,3 +70,25 @@ test('native stubs: two real anchors, sender validation, markers and ownership-s
   store.leave(b.id); await stubs.refresh();
   assert.equal(JSON.parse(await readFile(join(registry, `${other.pid}.json`), 'utf8')).agentLinkOwner, 'other-owner');
 });
+
+test('native stubs: pinned name — a renamed endpoint re-registers under its new name', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const root = await mkdtemp(resolve('.build/runtime/st-'));
+  const registry = join(root, 'registry'), sockets = join(root, 's');
+  await mkdir(registry, { mode: 0o700 }); await mkdir(sockets, { mode: 0o700 });
+  const store = new Store(join(root, 'mail.sqlite')); const router = new Router(store);
+  let stubs; const peers = new Peers(store, registry, [sockets], id => stubs.socket(id));
+  stubs = new Stubs(router, peers, registry, sockets);
+  t.after(async () => { await stubs.close(); store.close(); await rm(root, { recursive: true }); });
+  const e = store.join({ native: '0199-thread-ce132886', name: 'codex-ce132886', harness: 'codex', cwd: root, binding: 'b1', seen: Date.now() });
+  await stubs.refresh();
+  const names = async () => (await Promise.all((await readdir(registry)).filter(f => /^\d+\.json$/.test(f))
+    .map(f => readFile(join(registry, f), 'utf8').then(JSON.parse)))).filter(x => x.sessionId === e.id).map(x => x.name);
+  assert.deepEqual(await names(), ['codex-ce132886']);
+  store.rename(e.id, 'w1'); await stubs.refresh();
+  assert.deepEqual(await names(), ['w1'], 'Claude sees the pinned name, and only one stub for the endpoint');
+  // A rejoin with a new generation keeps the name (the proxy keeps it) and the stub follows.
+  store.leave(e.id); store.join({ native: '0199-thread-ce132886', name: 'w1', harness: 'codex', cwd: root, binding: 'b1', seen: Date.now() });
+  await stubs.refresh();
+  assert.deepEqual(await names(), ['w1']);
+});

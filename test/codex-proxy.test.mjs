@@ -330,3 +330,28 @@ test('native Codex proxy: opt-in steer delivers into the running turn; refusal w
   await until(() => store.message(clean.id).request_state === 'answered');
   assert.equal(fromTarget().find(m => m.in_reply_to === clean.id).body, 'clean original answer');
 });
+
+// Codex retitles a thread after its first turn; peers address the endpoint by name, so a rejoin keeps the pinned name.
+test('native Codex proxy: pinned name survives a rejoin with a new generation and a retitled thread', async t => {
+  const f = await scripted(t);
+  const first = await f.tui(); await first.rpc('initialize', { clientInfo: { name: 'pin' } });
+  f.replies.push(f.thread('0199-pinned-thread-ce132886', '0.164.0', { ephemeral: false, name: '' })); await first.rpc('thread/start');
+  const joined = await until(() => f.store.endpoints().find(e => e.native === '0199-pinned-thread-ce132886' && e.joined));
+  assert.equal(joined.name, 'codex-ce132886');
+  f.store.rename(joined.id, 'w1'); // what spawn's worker.bind does
+  const plain = await f.tui(); await plain.rpc('initialize', { clientInfo: { name: 'plain' } });
+  f.replies.push(f.thread('plain-thread-00000001', '0.164.0', { ephemeral: false, name: '' })); await plain.rpc('thread/start');
+  const unpinned = await until(() => f.store.endpoints().find(e => e.native === 'plain-thread-00000001' && e.joined));
+  // Drop both tunnels (a daemon restart looks the same to the store), then rejoin with Codex's auto-titles.
+  for (const tunnel of [...f.proxy.tunnels]) tunnel.close();
+  await until(() => !f.store.endpoint(joined.id).joined && !f.store.endpoint(unpinned.id).joined);
+  const again = await f.tui(); await again.rpc('initialize', { clientInfo: { name: 'pin-again' } });
+  f.replies.push(f.thread('0199-pinned-thread-ce132886', '0.164.0', { ephemeral: false, name: 'Reply with READY' })); await again.rpc('thread/start');
+  const rejoined = await until(() => { const e = f.store.endpoint(joined.id); return e.joined && e; });
+  assert.equal(rejoined.name, 'w1'); assert.equal(rejoined.id, joined.id); assert.equal(rejoined.generation, joined.generation + 1);
+  assert.equal(f.store.resolve('w1').id, joined.id); assert.equal(f.store.resolve(joined.id).id, joined.id);
+  const plainAgain = await f.tui(); await plainAgain.rpc('initialize', { clientInfo: { name: 'plain-again' } });
+  f.replies.push(f.thread('plain-thread-00000001', '0.164.0', { ephemeral: false, name: 'Fix the parser' })); await plainAgain.rpc('thread/start');
+  const back = await until(() => { const e = f.store.endpoint(unpinned.id); return e.joined && e; });
+  assert.equal(back.name, 'codex-00000001', 'a non-spawned Codex endpoint keeps its first name');
+});
