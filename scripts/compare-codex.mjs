@@ -49,11 +49,12 @@ console.log(`SURFACE ${dirs[1]}`);
 
 // src/codex.ts: thread.{id,cwd,cliVersion,ephemeral,threadSource,status.type,name}; start/resume/fork results;
 // thread/read; turn/start; turn/started|completed; thread/status/changed; item/completed agentMessage final_answer;
-// TUI-originated thread/unsubscribe and turn/start|steer|interrupt (threadId).
+// TUI-originated thread/unsubscribe and turn/start|steer|interrupt (threadId); opt-in peer turn/steer
+// (threadId, expectedTurnId, input -> turnId).
 const relied = ['Thread', 'ThreadStatus', 'ThreadSource', 'ThreadStartResponse', 'ThreadResumeResponse', 'ThreadForkResponse',
   'ThreadReadParams', 'TurnStartParams', 'TurnStartResponse', 'UserInput', 'Turn', 'TurnStatus', 'TurnStartedNotification',
   'TurnCompletedNotification', 'ThreadStatusChangedNotification', 'ItemCompletedNotification', 'ThreadItem', 'MessagePhase',
-  'ThreadUnsubscribeParams', 'TurnSteerParams', 'TurnInterruptParams'];
+  'ThreadUnsubscribeParams', 'TurnSteerParams', 'TurnSteerResponse', 'TurnInterruptParams'];
 // Descriptions are documentation. Optional properties added beside unchanged ones are harmless: agent-link
 // only builds params from properties it knows and only reads fields it knows.
 const bare = x => JSON.stringify(x, (k, v) => k === 'description' ? undefined : v);

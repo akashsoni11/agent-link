@@ -274,3 +274,8 @@
 2026-10-28T06:16:08Z	ex1	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	f728150046e1
 2026-10-28T06:16:15Z	ex1	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	2b3b8482989d
 2026-10-28T06:16:25Z	ex1-before-fix	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	7b1f52ce7e2d
+2026-10-28T06:17:06Z	ex2	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=steer test/codex-proxy.test.mjs	0dd257a5ecf5
+2026-10-28T06:17:13Z	ex3	0	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=steer test/codex-proxy.test.mjs	0dd257a5ecf5
+2026-10-28T06:17:14Z	proxy-all	0	6	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/codex-proxy.test.mjs test/router.test.mjs test/daemon-queue.test.mjs	0dd257a5ecf5
+2026-10-28T06:17:47Z	ex4	0	2	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/daemon-steer.test.mjs	9923edf35e3b
+2026-10-28T06:18:09Z	ex6-compare	0	1	bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0	2a985285923a

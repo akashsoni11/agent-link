@@ -215,3 +215,97 @@ test('native Codex proxy: large native messages pass both ways and keep the tunn
   f.replies.push(f.thread('after-large', '0.163.0', { ephemeral: false })); await tui.rpc('thread/start');
   await until(() => f.store.endpoints().find(e => e.native === 'after-large' && e.joined));
 });
+
+// Owner opt-in steering: peer input joins the running turn with turn/steer instead of waiting for idle.
+test('native Codex proxy: opt-in steer delivers into the running turn; refusal waits for idle', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/px-'));
+  const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
+  const upstream = createServer(); const wss = new WebSocketServer({ server: upstream });
+  let native, busy = false, refuse = false, turns = 0; const calls = [];
+  const emit = (method, params) => native.send(JSON.stringify({ method, params }));
+  wss.on('connection', ws => {
+    native = ws;
+    ws.on('message', data => {
+      const m = JSON.parse(data.toString()); if (!m.method || m.id === undefined) return;
+      calls.push(m);
+      if (m.method === 'turn/steer' && refuse) { ws.send(JSON.stringify({ id: m.id, error: { code: -32600, message: 'cannot steer a review turn' } })); return; }
+      let result = {};
+      if (m.method === 'thread/start') result = { thread: { id: 'steer-thread', cwd: dir, cliVersion: '0.164.0', ephemeral: false } };
+      if (m.method === 'thread/read') result = { thread: { id: 'steer-thread', status: { type: busy ? 'active' : 'idle' } } };
+      if (m.method === 'turn/start') result = { turn: { id: `native-turn-${++turns}` } };
+      if (m.method === 'turn/steer') result = { turnId: m.params.expectedTurnId };
+      ws.send(JSON.stringify({ id: m.id, result }));
+    });
+  });
+  await new Promise(r => upstream.listen(join(dir, 'up.sock'), r));
+  const proxy = new Codex(store, router, join(dir, 'proxy.sock'), join(dir, 'up.sock'), () => {});
+  await proxy.start(); router.adapters.set('codex', proxy);
+  const client = new WebSocket(`ws+unix://${join(dir, 'proxy.sock')}:/`);
+  const received = []; client.on('message', data => received.push(JSON.parse(data.toString())));
+  await new Promise((r, j) => { client.once('open', r); client.once('error', j); });
+  t.after(async () => { client.terminate(); await proxy.close(); for (const c of wss.clients) c.terminate(); wss.close(); await new Promise(r => upstream.close(r)); store.close(); await rm(dir, { recursive: true }); });
+  client.send(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'steer' } } }));
+  await until(() => received.find(m => m.id === 1));
+  client.send(JSON.stringify({ id: 2, method: 'thread/start', params: {} }));
+  const target = await until(() => store.endpoints().find(e => e.native === 'steer-thread' && e.joined));
+  const sender = store.join({ native: 'other', name: 'other', harness: 'codex', cwd: dir, binding: 'other', seen: Date.now() });
+  const send = (key, kind = 'notification', body = key) => router.send(sender.id, key, { to: target.id, kind, body });
+  const steers = () => calls.filter(m => m.method === 'turn/steer');
+  const starts = () => calls.filter(m => m.method === 'turn/start');
+  const fromTarget = () => store.messages().filter(m => m.from_id === target.id);
+
+  // A human-started turn is running.
+  busy = true; emit('turn/started', { threadId: 'steer-thread', turn: { id: 'human-turn-1', status: 'inProgress' } });
+  await until(() => store.endpoint(target.id).activity === 'busy');
+  const off = send('off');
+  await router.tick(); await router.tick();
+  assert.equal(proxy.steering, false, 'steering is opt-in');
+  assert.equal(store.message(off.id).state, 'queued'); assert.equal(steers().length, 0); assert.equal(starts().length, 0);
+
+  proxy.steering = true;
+  await router.tick();
+  assert.equal(store.message(off.id).state, 'delivered'); assert.equal(store.message(off.id).turn_id, 'human-turn-1');
+  const [steer] = steers();
+  assert.deepEqual(Object.keys(steer.params).sort(), ['expectedTurnId', 'input', 'threadId'], 'no settings or permission overrides');
+  assert.equal(steer.params.threadId, 'steer-thread'); assert.equal(steer.params.expectedTurnId, 'human-turn-1');
+  assert.match(steer.params.input[0].text, /Delivered into your running turn/); assert.match(steer.params.input[0].text, /\n\noff$/);
+  assert.equal(starts().length, 0, 'steering never starts a turn');
+
+  // A steered request is not auto-answered by the turn it joined.
+  const steeredRequest = send('steered-request', 'request');
+  await router.tick();
+  assert.equal(store.message(steeredRequest.id).state, 'delivered'); assert.equal(steers().length, 2);
+  emit('item/completed', { threadId: 'steer-thread', turnId: 'human-turn-1', item: { type: 'agentMessage', text: 'human work done', phase: 'final_answer' } });
+  busy = false; emit('turn/completed', { threadId: 'steer-thread', turn: { id: 'human-turn-1', status: 'completed' } });
+  await sleep(20); proxy.flush();
+  assert.equal(store.message(steeredRequest.id).request_state, 'open'); assert.deepEqual(fromTarget(), []);
+
+  // A turn agent-link started for a request is no longer clean once another message is steered into it.
+  const owned = send('owned-request', 'request');
+  await router.tick();
+  assert.equal(starts().length, 1); assert.equal(store.message(owned.id).turn_id, 'native-turn-1');
+  busy = true; emit('turn/started', { threadId: 'steer-thread', turn: { id: 'native-turn-1', status: 'inProgress' } });
+  const extra = send('extra');
+  await router.tick();
+  assert.equal(store.message(extra.id).state, 'delivered'); assert.equal(steers().at(-1).params.expectedTurnId, 'native-turn-1');
+  emit('item/completed', { threadId: 'steer-thread', turnId: 'native-turn-1', item: { type: 'agentMessage', text: 'mixed answer', phase: 'final_answer' } });
+  busy = false; emit('turn/completed', { threadId: 'steer-thread', turn: { id: 'native-turn-1', status: 'completed' } });
+  await sleep(20); proxy.flush();
+  assert.equal(store.message(owned.id).request_state, 'open', 'mixed output is not forwarded as the answer'); assert.deepEqual(fromTarget(), []);
+
+  // A turn that refuses steering is tried once; the message waits and is delivered by turn/start when idle.
+  busy = true; refuse = true; emit('turn/started', { threadId: 'steer-thread', turn: { id: 'review-turn', status: 'inProgress' } });
+  await until(() => store.endpoint(target.id).activity === 'busy');
+  const refused = send('refused');
+  const steersBefore = steers().length;
+  await router.tick(); await router.tick(); await router.tick();
+  assert.equal(steers().length, steersBefore + 1, 'a refusing turn is not steered again');
+  assert.equal(store.message(refused.id).state, 'queued'); assert.equal(store.message(refused.id).reason, 'native busy; waiting for idle');
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM notices WHERE message_id=?').get(refused.id).n, 0);
+  busy = false; refuse = false; emit('turn/completed', { threadId: 'steer-thread', turn: { id: 'review-turn', status: 'completed' } });
+  await sleep(20); await router.tick();
+  assert.equal(store.message(refused.id).state, 'delivered'); assert.equal(starts().length, 2);
+  assert.doesNotMatch(starts()[1].params.input[0].text, /Delivered into your running turn/);
+  assert.match(starts()[1].params.input[0].text, /\n\nrefused$/);
+});
