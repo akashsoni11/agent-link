@@ -49,8 +49,7 @@ export async function startDaemon() {
       case 'worker.reserve': return workers!.reserve(request);
       case 'worker.bind': return workers!.bind(request);
       case 'worker.update': return workers!.update(request);
-      case 'worker.stop': return workers!.stop(request);
-      case 'worker.killed': return workers!.killed(request);
+      case 'worker.kill': return workers!.kill(request);
       case 'list': return store.endpoints().filter(e => e.joined);
       case 'pause': store.pause(true); return { paused: true };
       case 'resume': store.pause(false); return { paused: false };

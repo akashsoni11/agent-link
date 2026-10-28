@@ -342,3 +342,4 @@
 2026-10-28T09:50:25Z	tests	0	33	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	506241134037
 2026-10-28T09:50:58Z	compare	0	1	bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0	506241134037
 2026-10-28T09:51:07Z	ex6	0	37	node scripts/live-spawn.mjs	506241134037
+2026-10-28T10:16:47Z	spawn-dev	0	26	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs	fa85ba0bd98b

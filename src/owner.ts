@@ -8,7 +8,7 @@ import { stateDir } from './paths.js';
 
 const version: string = createRequire(import.meta.url)('../package.json').version;
 export const OWNER_METHODS = ['hello', 'endpoints', 'candidates', 'messages', 'subscribe', 'resolve', 'list', 'trace', 'status', 'pause', 'resume',
-  'workers', 'escalations', 'worker.reserve', 'worker.bind', 'worker.update', 'worker.stop', 'worker.killed'];
+  'workers', 'escalations', 'worker.reserve', 'worker.bind', 'worker.update', 'worker.kill'];
 /** Codex: the newest admitted release, including ones the watcher admitted since the daemon started. */
 export const tested = () => ({ codex: testedCodex(readAdmitted(admittedFile(stateDir()))), grok: '1.0.52' });
 export const publicEndpoint = (e: Endpoint) => ({ ...e, joined: Boolean(e.joined) });

@@ -1,33 +1,21 @@
-import { execFile, execFileSync } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { delimiter, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { call, privateDirectory } from './ipc.js';
 import { stateDir, toolSocket } from './paths.js';
 import { ensureDaemon } from './ensure.js';
-import { processStart } from './peers.js';
+import { run, which, executable, descendants, ancestors, stopTrees, tmux, paneAlive } from './procs.js';
 
 /** A named spawn failure: printed as `{state: <name>, ...}`, after everything the spawn started is stopped. */
 class Failure extends Error {
   constructor(readonly state: string, message: string, readonly extra: Record<string, unknown> = {}) { super(message); }
 }
-type Run = { code: number; stdout: string; stderr: string };
-const run = (command: string, args: string[], timeout = 15_000) => new Promise<Run>(done =>
-  execFile(command, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) =>
-    done({ code: error ? typeof (error as any).code === 'number' ? (error as any).code : 1 : 0, stdout: String(stdout), stderr: String(stderr) })));
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
-const owner = (method: string, args: object = {}) => call(toolSocket(), { ...args, method });
+const owner = (method: string, args: object = {}, timeout?: number) => call(toolSocket(), { ...args, method }, timeout);
+/** The daemon runs the whole kill (native calls, process trees, tmux); give it time to finish rather than abandon it midway. */
+const KILL_TIMEOUT = 180_000;
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
-
-/** First executable on PATH, as the launcher's `command codex` finds it (inside Superset, Superset's wrapper). */
-function which(name: string) {
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (!dir) continue;
-    const file = join(dir, name);
-    try { if (statSync(file).isFile()) { accessSync(file, constants.X_OK); return file; } } catch { /* next */ }
-  }
-}
 function parse(argv: string[], values: string[], flags: string[] = [], repeated: string[] = []) {
   const options: Record<string, any> = {}; const positionals: string[] = [];
   for (let i = 0; i < argv.length; i++) {
@@ -48,59 +36,10 @@ function seconds(value: string | undefined, fallback: number) {
   if (!m) throw new Error(`invalid duration: ${value} (use 90s, 2m or 500ms)`);
   return Number(m[1]) * (m[2] === 'ms' ? 1 : m[2] === 'm' ? 60_000 : 1000);
 }
-
-/** pid -> parent pid for every process, from one `ps` snapshot. */
-function processes() {
-  const table = new Map<number, number>();
-  for (const line of execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).split('\n')) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-    if (pid) table.set(pid, ppid);
-  }
-  return table;
-}
-function descendants(root: number, table = processes()) {
-  const out: number[] = []; const queue = [root];
-  while (queue.length) {
-    const parent = queue.shift()!;
-    for (const [pid, ppid] of table) if (ppid === parent && !out.includes(pid) && pid !== root) { out.push(pid); queue.push(pid); }
-  }
-  return out;
-}
-function ancestors(pid = process.pid, table = processes()) {
-  const out: number[] = [];
-  for (let p = table.get(pid); p && p > 1 && !out.includes(p); p = table.get(p)) out.push(p);
-  return out;
-}
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; } };
-/** Commands Codex ran for this thread carry CODEX_THREAD_ID; `ps -E` shows it for non-platform binaries only. */
-function threadProcesses(thread: string) {
-  const out: number[] = []; const mark = `CODEX_THREAD_ID=${thread}`; const self = new Set([process.pid, ...ancestors()]);
-  try {
-    for (const line of execFileSync('ps', ['-A', '-E', '-ww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\n')) {
-      const at = line.indexOf(mark);
-      if (at < 0 || !/^(\s|$)/.test(line.slice(at + mark.length))) continue;
-      const pid = Number(line.trim().split(/\s+/)[0]);
-      if (pid && !self.has(pid)) out.push(pid);
-    }
-  } catch { /* best effort */ }
-  return out;
-}
-/** SIGTERM each root's whole tree (children first), then SIGKILL what is left; returns what is still alive. */
-async function stopTrees(roots: number[]) {
-  const table = processes(); const all: number[] = [];
-  for (const root of roots) if (alive(root)) for (const pid of [...descendants(root, table).reverse(), root]) if (!all.includes(pid)) all.push(pid);
-  const signal = (s: NodeJS.Signals) => { for (const pid of all) try { process.kill(pid, s); } catch { /* already gone */ } };
-  signal('SIGTERM');
-  for (let i = 0; i < 30 && all.some(alive); i++) await sleep(100);
-  if (all.some(alive)) { signal('SIGKILL'); for (let i = 0; i < 20 && all.some(alive); i++) await sleep(100); }
-  return { stopped: all.filter(pid => !alive(pid)), alive: all.filter(alive) };
-}
-
-function tmuxCommand(socket?: string | null) {
+/** The tmux binary as an absolute path (recorded so the daemon can reach the same server), or undefined. */
+function tmuxBinary() {
   const bin = process.env.AGENT_LINK_TMUX_BIN ?? which('tmux');
-  if (!bin) throw new Failure('launch_failed', 'tmux is not on PATH');
-  const base = socket ? ['-S', socket] : process.env.AGENT_LINK_TMUX ? ['-S', process.env.AGENT_LINK_TMUX] : [];
-  return (...args: string[]) => run(bin, [...base, ...args]);
+  return bin && bin.startsWith('/') && executable(bin) ? bin : undefined;
 }
 const TRUST = /trust (?:this|the contents of this) (?:folder|directory)|folder access|allow codex to work in this folder/i;
 const UPDATE = /update available|new version of codex|run .*to update/i;
@@ -115,34 +54,13 @@ export function trustPath(text: string, cwd: string) {
   return paths.find(p => p === cwd) ?? paths.find(p => cwd.startsWith(`${p}/`) || p.startsWith(`${cwd}/`)) ?? paths[0] ?? cwd;
 }
 
-/** Stop a worker everywhere it can still run: its turn and terminals (via the daemon), its command trees, TUI and pane. */
-async function terminate(worker: any, state: 'killed' | 'failed', reason?: string) {
-  const stop = await owner('worker.stop', { id: worker.id });
-  const w = stop.worker;
-  const roots = [...new Set([...stop.terminals.map((t: any) => t.osPid).filter(Boolean), ...(w.thread_id ? threadProcesses(w.thread_id) : [])])];
-  const commands = await stopTrees(roots);
-  const tmux = tmuxCommand(w.tmux_socket);
-  let tui: any = null;
-  if (w.pid) {
-    // Never signal a reused pid: the TUI must still be the process that joined.
-    tui = w.pid_start && processStart(w.pid) === w.pid_start ? { pid: w.pid, ...(await stopTrees([w.pid])) } : { pid: w.pid, stopped: [], alive: [], note: 'not running' };
-  }
-  let pane: any = null;
-  if (w.tmux_session) {
-    const current = await tmux('display-message', '-p', '-t', w.pane_id ?? `=${w.tmux_session}`, '#{pane_pid}');
-    const leftovers = current.code === 0 && Number(current.stdout.trim()) === w.pane_pid ? await stopTrees([w.pane_pid]) : null;
-    await tmux('kill-session', '-t', `=${w.tmux_session}`);
-    const gone = (await tmux('has-session', '-t', `=${w.tmux_session}`)).code !== 0;
-    pane = { session: w.tmux_session, gone, ...(leftovers ? { processes_stopped: leftovers.stopped } : {}) };
-  }
-  const closed = await owner('worker.killed', { id: w.id, state, reason });
-  const endpoints = w.endpoint_id ? await owner('endpoints', { include_left: true }) : [];
-  return {
-    name: w.name, via: stop.via, interrupted: stop.interrupted, ...(stop.interrupt_error ? { interrupt_error: stop.interrupt_error } : {}),
-    terminals: stop.terminals, commands_stopped: commands.stopped, commands_alive: commands.alive, tui, pane,
-    endpoint_left: w.endpoint_id ? !endpoints.find((e: any) => e.id === w.endpoint_id)?.joined : null,
-    dropped: stop.dropped, worker: closed,
-  };
+/** Spawn's own fallback when the daemon can't finish cleanup: stop the pane it created (the TUI is its descendant) and the session. */
+async function stopLocally(bin: string, pane: { id: string; pid: number; socket: string }, session: string) {
+  const at = tmux(bin, pane.socket);
+  const current = await at('display-message', '-p', '-t', pane.id, '#{pane_pid}');
+  const trees = current.code === 0 && Number(current.stdout.trim()) === pane.pid ? await stopTrees([pane.pid]) : { stopped: [], alive: [] };
+  await at('kill-session', '-t', `=${session}`);
+  return { session, gone: (await at('has-session', '-t', `=${session}`)).code !== 0, processes_stopped: trees.stopped, processes_alive: trees.alive };
 }
 const ready = (w: any) => ({ state: w.state, name: w.name, endpoint_id: w.endpoint_id, thread_id: w.thread_id, pid: w.pid,
   tmux_session: w.tmux_session, tmux_socket: w.tmux_socket, pane_id: w.pane_id, cwd: w.cwd, worktree: w.worktree, branch: w.branch,
@@ -162,6 +80,9 @@ async function spawnCodex(argv: string[]) {
   const hang = o['hang-minutes'] === undefined ? undefined : Number(o['hang-minutes']);
   const codex = o['codex-bin'] ? resolve(o['codex-bin']) : which('codex');
   if (!codex) throw new Error('codex is not on PATH (or pass --codex-bin)');
+  // Everything checkable before a reservation is checked first, so these failures leave nothing reserved.
+  const tmuxBin = tmuxBinary();
+  if (!tmuxBin) { print({ state: 'launch_failed', name: o.name, reason: 'tmux is not on PATH (or AGENT_LINK_TMUX_BIN is not an absolute executable)' }); return 1; }
   const worktree = o.worktree ? resolve(base, o.worktree) : undefined;
   const cwd = worktree ?? base;
   const proxy = await ensureDaemon();
@@ -169,7 +90,8 @@ async function spawnCodex(argv: string[]) {
   let reserved;
   try {
     reserved = await owner('worker.reserve', { name: o.name, request_id: o['request-id'], cwd, worktree, scope: o.scope,
-      orchestrator: o.orchestrator, ancestors: o.orchestrator ? undefined : ancestors(), hang_minutes: hang, codex_bin: codex });
+      orchestrator: o.orchestrator, ancestors: o.orchestrator ? undefined : ancestors(), hang_minutes: hang, codex_bin: codex,
+      tmux_bin: tmuxBin, spawner_pid: process.pid });
   } catch (error) {
     // Refused before anything was launched: nothing to clean up.
     const code = String((error as any).code ?? '');
@@ -177,9 +99,16 @@ async function spawnCodex(argv: string[]) {
     if (!state) throw error;
     print({ state, name: o.name, code, reason: (error as Error).message }); return 1;
   }
-  if (reserved.existing) { print(ready(reserved.worker)); return reserved.worker.state === 'ready' || reserved.worker.state === 'starting' ? 0 : 1; }
+  if (reserved.existing) {
+    // The same request is (or was) being spawned by another call: report where that one ends up.
+    let w = reserved.worker;
+    for (const end = Date.now() + timeout + 15_000; ['spawning', 'starting'].includes(w.state) && Date.now() < end; await sleep(250))
+      try { w = (await owner('workers', { name: w.id }))[0] ?? w; } catch { /* retry */ }
+    print(ready(w)); return w.state === 'ready' ? 0 : 1;
+  }
   let w = reserved.worker;
-  const started = Date.now(); const tmux = tmuxCommand();
+  const started = Date.now(); const session = `al-${w.name}`;
+  const server = tmux(tmuxBin, process.env.AGENT_LINK_TMUX ?? null);
   let pane: { id: string; pid: number; socket: string } | undefined; let tail = '';
   try {
     if (worktree) {
@@ -202,8 +131,7 @@ async function spawnCodex(argv: string[]) {
     const args = [codex, '--remote', `unix://${proxy}`, '-C', cwd, '-c', 'check_for_update_on_startup=false',
       ...(o.model ? ['-m', o.model] : []), ...(o.effort ? ['-c', `model_reasoning_effort=${JSON.stringify(o.effort)}`] : [])];
     await writeFile(launch, `#!/bin/sh\n# agent-link spawn: worker ${w.name}\nexec ${args.map(quote).join(' ')} -- "$(cat ${quote(kickoffFile)})"\n`, { mode: 0o700, flag: 'wx' });
-    const session = `al-${w.name}`;
-    const created = await tmux('new-session', '-d', '-s', session, '-x', '200', '-y', '50', '-c', cwd, '-e', `PATH=${process.env.PATH ?? ''}`,
+    const created = await server('new-session', '-d', '-s', session, '-x', '200', '-y', '50', '-c', cwd, '-e', `PATH=${process.env.PATH ?? ''}`,
       ...env.flatMap(pair => ['-e', pair]), '-P', '-F', '#{pane_id} #{pane_pid} #{socket_path}', '/bin/sh', launch,
       // The new pane is the sequence's current target; keep it after an exit so its last screen can be reported.
       ';', 'set-option', '-p', 'remain-on-exit', 'on');
@@ -211,7 +139,7 @@ async function spawnCodex(argv: string[]) {
     const [id, pid, socket] = created.stdout.trim().split('\n')[0].split(' ');
     pane = { id, pid: Number(pid), socket };
     w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: socket, pane_id: id, pane_pid: pane.pid });
-    const at = tmuxCommand(socket);
+    const at = tmux(tmuxBin, socket);
     let bound = false;
     for (;;) {
       const capture = await at('capture-pane', '-p', '-J', '-t', pane.id, '-S', '-80');
@@ -234,6 +162,8 @@ async function spawnCodex(argv: string[]) {
       } else {
         try { w = (await owner('workers', { name: w.id }))[0] ?? w; } catch { /* retry */ }
         if (w.state === 'ready') break;
+        if (w.kickoff?.acknowledged === false)
+          throw new Failure('kickoff_not_acknowledged', `the kickoff turn ended (${w.kickoff.status}) without answering exactly READY ${w.name}`, { kickoff: w.kickoff });
       }
       if (Date.now() - started > timeout) throw bound ?
         new Failure('ready_timeout', `joined but no READY ${w.name} answer within ${timeout / 1000}s`, { last_turn: w.last_turn }) :
@@ -244,11 +174,17 @@ async function spawnCodex(argv: string[]) {
     print(ready(w)); return 0;
   } catch (error) {
     const failure = error instanceof Failure ? error : new Failure((error as any).code === 'NAME_TAKEN' ? 'name_taken' : 'launch_failed', String((error as Error).message ?? error));
-    let cleanup: any;
-    try { cleanup = await terminate(w, 'failed', `${failure.state}: ${failure.message}`); }
-    catch (e) { cleanup = { error: String(e) }; }
+    let cleanup: any = {};
+    try {
+      // The record may not have the pane yet (that update can be what failed); give it what this process knows.
+      if (pane) await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: pane.socket, pane_id: pane.id, pane_pid: pane.pid });
+      cleanup = await owner('worker.kill', { id: w.id, state: 'failed', reason: `${failure.state}: ${failure.message}` }, KILL_TIMEOUT);
+    } catch (e) { cleanup = { error: `daemon cleanup failed: ${String(e)}` }; }
+    // Whatever the daemon could or couldn't do, the pane this process created must not outlive the failure.
+    if (pane && cleanup.pane?.gone !== true) cleanup.local = await stopLocally(tmuxBin, pane, session).catch(e => ({ error: String(e) }));
     print({ state: failure.state, name: w.name, reason: failure.message, ...failure.extra, pane_tail: tail.trimEnd().split('\n').slice(-15).join('\n'),
-      cleanup: { tui: cleanup.tui ?? null, pane: cleanup.pane ?? null, commands_alive: cleanup.commands_alive ?? [], ...(cleanup.error ? { error: cleanup.error } : {}) } });
+      cleanup: { tui: cleanup.tui ?? null, pane: cleanup.local ?? cleanup.pane ?? null, unconfirmed: cleanup.unconfirmed ?? [],
+        ...(cleanup.error ? { error: cleanup.error } : {}) } });
     return 1;
   }
 }
@@ -256,9 +192,9 @@ async function spawnCodex(argv: string[]) {
 async function kill(argv: string[]) {
   const { options: o, positionals } = parse(argv, [], ['json', 'remove-worktree']);
   if (positionals.length !== 1) throw new Error('usage: agent-link kill <worker> [--remove-worktree]');
-  const [w] = await owner('workers', { name: positionals[0], all: true });
+  const [w] = await owner('workers', { name: positionals[0] });
   if (!w) throw new Error(`no worker named ${positionals[0]}`);
-  const report: any = await terminate(w, 'killed');
+  const report = await owner('worker.kill', { id: w.id, state: 'killed' }, KILL_TIMEOUT);
   if (w.worktree) {
     let action = 'kept';
     if (o['remove-worktree']) {
@@ -268,16 +204,16 @@ async function kill(argv: string[]) {
     }
     report.worktree = { path: w.worktree, branch: w.branch, action };
   }
-  print({ state: 'killed', ...report });
-  return report.commands_alive.length || report.tui?.alive?.length || report.pane?.gone === false ? 1 : 0;
+  print({ state: report.unconfirmed.length ? 'kill_unconfirmed' : 'killed', ...report });
+  return report.unconfirmed.length ? 1 : 0;
 }
 
 async function workers(argv: string[]) {
   const { options: o } = parse(argv, ['name'], ['json', 'all']);
   const rows = await owner('workers', { ...(o.name ? { name: o.name } : {}), all: o.all === true });
-  for (const w of rows) {
-    w.pane_alive = w.tmux_session ? (await tmuxCommand(w.tmux_socket)('has-session', '-t', `=${w.tmux_session}`)).code === 0 : false;
-  }
+  const bin = tmuxBinary();
+  // The worker's own pane, not just its session: the session can outlive the pane.
+  for (const w of rows) w.pane_alive = w.pane_id && (w.tmux_bin ?? bin) ? await paneAlive(w.tmux_bin ?? bin, w.tmux_socket, w.pane_id) : false;
   print(rows); return 0;
 }
 

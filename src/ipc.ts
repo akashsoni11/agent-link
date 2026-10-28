@@ -24,7 +24,8 @@ export async function listen(socket: string, handler: (request: any) => Promise<
       buf += chunk;
       if (Buffer.byteLength(buf) > 128 * 1024) { conn.destroy(); return; }
       if (!buf.includes('\n') || served) return;
-      served = true;
+      // The idle timeout guards a partial request; a long handler (a worker kill) must not cut off its own answer.
+      served = true; conn.setTimeout(0);
       void (async () => {
         try {
           let request;

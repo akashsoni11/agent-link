@@ -17,6 +17,8 @@ export type Completion = { id: string; status: string; answer: string; started: 
 export type Track = {
   active?: string; started?: number; busy_since?: number; last_event: number; answer: string;
   completed?: Completion;
+  /** The thread's first completed turn: for a spawned worker, its kickoff. */
+  first?: Completion;
   /** Recent completions, oldest first, so turns that end close together each get their own worker event. */
   completions: Completion[];
   /** Native server requests (approvals, user input) the TUI has not answered yet. */
@@ -239,6 +241,7 @@ export class Codex implements Adapter {
       if (id) {
         track.completed = { id, status: p.turn?.status ?? 'unknown', answer: track.answer, started: track.active === id ? track.started ?? null : null, at: now };
         track.completions = [...track.completions, track.completed].slice(-20);
+        track.first ??= track.completed;
       }
       track.active = undefined; track.started = undefined; track.busy_since = undefined; track.answer = ''; track.waiting.clear();
     }

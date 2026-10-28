@@ -29,6 +29,8 @@ export function marker(body: string): { body: string; kind: 'request' | 'notific
 export class Router {
   readonly adapters = new Map<Harness, Adapter>();
   private delivering = new Set<string>();
+  /** Endpoints being killed: nothing new is submitted to them, including deliveries whose probe is already in flight. */
+  private fenced = new Set<string>();
   private pending = new Set<Promise<void>>();
   constructor(readonly store: Store, readonly limits = { pair: 20, window: 600_000, hop: 6, ttl: 600_000 }) {}
   caller(id: string, generation?: number): Endpoint {
@@ -195,7 +197,7 @@ export class Router {
     if (this.store.paused()) return;
     const jobs: Promise<void>[] = [];
     for (const m of this.store.messages().filter(m => m.state === 'queued')) {
-      if (this.delivering.has(m.to_id)) continue;
+      if (this.delivering.has(m.to_id) || this.fenced.has(m.to_id)) continue;
       const e = this.store.endpoint(m.to_id);
       if (!e.joined || e.generation !== m.to_gen) {
         this.store.patch(m.id, { state: 'failed', reason: 'endpoint gone or generation changed' });
@@ -220,6 +222,8 @@ export class Router {
             this.store.notice(m, 'native binding gone before submission'); return;
           }
           if (this.store.paused() || m.expires_at <= Date.now()) return;
+          // The probe was asynchronous: a kill may have fenced the endpoint or dropped this message meanwhile.
+          if (this.fenced.has(e.id) || this.store.message(m.id).state !== 'queued') return;
           // Durable intent immediately precedes the submission, not idle/liveness probes.
           attempt = this.store.beginAttempt(m);
           const text = frame(m, this.store.endpoint(m.from_id), steer);
@@ -251,4 +255,11 @@ export class Router {
     await Promise.all(jobs);
   }
   async settle() { await Promise.all([...this.pending]); }
+  fence(id: string) { this.fenced.add(id); }
+  unfence(id: string) { this.fenced.delete(id); }
+  /** Waits until no delivery job for this endpoint is running (a native submission resolves within its own timeout). */
+  async drain(id: string, timeout = 40_000) {
+    for (const end = Date.now() + timeout; this.delivering.has(id) && Date.now() < end;) await new Promise(r => setTimeout(r, 20));
+    return !this.delivering.has(id);
+  }
 }
