@@ -1,21 +1,16 @@
 ## Blocking
-
-- [broken-example #4] src/spawn.ts:253 — After a worker name is reused, `kill w1` selects the oldest record and targets its old thread. In-memory reproduction selected `old-thread`, leaving the current worker `ready` and its queued message `queued`.
-- [broken-example #5] src/workers.ts:281 — Completion events disappear when another turn completes during the two-second grace period; `src/codex.ts:236` overwrites the previous completion. Reproduction with two unanswered turns completing 800 ms apart emitted only the second turn’s notification, below the rate limit.
-- [broken-example #2] src/spawn.ts:108 — Trust-prompt paths containing spaces are truncated. Running the actual parser against `You are in /project/with spaces/work` returned `/project/with`, violating the exact-path requirement.
+- [broken-example #1] src/spawn.ts:134 — SIGKILL after tmux creates the session but before `worker.update` leaves its identity unrecorded. The daemon skips cleanup when `tmux_session` is null (src/workers.ts:196), leaving the session/TUI running. An in-memory check confirmed this reservation becomes `failed` without stopping any process; the abandonment test waits until pane metadata is recorded.
+- [regression] src/workers.ts:197 — Previous-release workers cannot have their tmux sessions killed through the new implementation. Migration leaves `tmux_bin` null, which skips session cleanup. An in-memory check returned `pane: null` and “no tmux binary recorded”; the brief-commit implementation resolved tmux from the CLI’s PATH and killed the recorded session.
 
 ## Limitations
-
-- Full integration and live Codex checks were assessed from saved evidence, without rerunning them.
+- Full-suite and live-Codex passes were reviewed from the check log, not independently rerun.
 
 ## Checked
-
-- Complete diff since `ae4425b0451a0f9c931d6c5b7dff145077e07d43`; BRIEF.md is byte-for-byte unchanged.
-- Spawn, kill, worker events, scope validation, naming, stubs, routing, and added checks.
-- TypeScript `--noEmit` and `git diff --check`: passed.
-- Relevant compiled modules match their sources.
-- Read-only, in-memory reproductions of all three findings.
-- Saved live evidence: READY, PONG, stopped tick loop, and trust-prompt cleanup.
-- Working tree remains clean.
+- Git history and diff since aa369905; BRIEF.md is unchanged.
+- Spawn, kill, delivery fencing, events, scope reading, migration, and corresponding tests.
+- Two in-memory lifecycle checks with process stopping stubbed.
+- TypeScript `--noEmit`: passed.
+- Queue delivery-isolation test: passed.
+- `git diff --check`: passed.
 
 VERDICT: BLOCK

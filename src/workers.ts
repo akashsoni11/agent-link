@@ -158,7 +158,8 @@ export class Workers {
     const w = this.worker(r.name ?? r.id);
     let running = this.killing.get(w.id);
     if (!running) {
-      running = this.stop(w, r.state === 'failed' ? 'failed' : 'killed', typeof r.reason === 'string' ? r.reason : undefined)
+      const hint = typeof r.tmux_bin === 'string' && r.tmux_bin.startsWith('/') && procs.executable(r.tmux_bin) ? r.tmux_bin : undefined;
+      running = this.stop(w, r.state === 'failed' ? 'failed' : 'killed', typeof r.reason === 'string' ? r.reason : undefined, hint)
         .finally(() => this.killing.delete(w.id));
       this.killing.set(w.id, running);
     }
@@ -166,7 +167,15 @@ export class Workers {
   }
   /** Fence delivery, drop queued mail, stop the turn and its commands in the app-server, then the TUI and pane trees and the
    * tmux session; close the record. `unconfirmed` names every step that could not be shown to have stopped the work. */
-  private async stop(w: Worker, state: 'killed' | 'failed', reason?: string) {
+  /** Only a session spawn created is killed: it carries AGENT_LINK_WORKER=<id>, or (older records) still holds the recorded pane. */
+  private async owns(tmux: (...args: string[]) => Promise<procs.Run>, w: Worker) {
+    const tag = await tmux('show-environment', '-t', `=${w.tmux_session}`, 'AGENT_LINK_WORKER');
+    if (tag.code === 0 && tag.stdout.trim() === `AGENT_LINK_WORKER=${w.id}`) return true;
+    if (!w.pane_id || !w.pane_pid) return false;
+    const pane = await tmux('display-message', '-p', '-t', w.pane_id, '#{session_name} #{pane_pid}');
+    return pane.code === 0 && pane.stdout.trim() === `${w.tmux_session} ${w.pane_pid}`;
+  }
+  private async stop(w: Worker, state: 'killed' | 'failed', reason?: string, tmuxHint?: string) {
     const unconfirmed: string[] = [];
     const report: any = { name: w.name, via: 'none', interrupted: null, terminals: [], errors: [], dropped: [] };
     if (w.endpoint_id) {
@@ -194,16 +203,26 @@ export class Workers {
       }
       report.pane = null;
       if (w.tmux_session) {
-        if (!w.tmux_bin) unconfirmed.push('pane: no tmux binary recorded for this worker; stop its session by hand');
+        // Records from before tmux_bin existed fall back to the caller's tmux, then this process's PATH and the usual places.
+        const bin = w.tmux_bin ?? tmuxHint ?? procs.which('tmux') ?? ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'].find(procs.executable);
+        const session = w.tmux_session;
+        if (!bin) unconfirmed.push(`pane: no tmux binary found to stop session ${session}`);
         else {
-          const tmux = procs.tmux(w.tmux_bin, w.tmux_socket);
-          const current = w.pane_id ? await tmux('display-message', '-p', '-t', w.pane_id, '#{pane_pid}') : undefined;
-          const leftovers = current?.code === 0 && Number(current.stdout.trim()) === w.pane_pid ? await this.procs.stopTrees([w.pane_pid!]) : { stopped: [], alive: [] };
-          await tmux('kill-session', '-t', `=${w.tmux_session}`);
-          const gone = (await tmux('has-session', '-t', `=${w.tmux_session}`)).code !== 0;
-          report.pane = { session: w.tmux_session, gone, processes_stopped: leftovers.stopped, processes_alive: leftovers.alive };
-          if (!gone) unconfirmed.push(`pane: tmux session ${w.tmux_session} is still there`);
-          if (leftovers.alive.length) unconfirmed.push(`pane processes still alive: ${leftovers.alive.join(', ')}`);
+          const tmux = procs.tmux(bin, w.tmux_socket);
+          if ((await tmux('has-session', '-t', `=${session}`)).code !== 0) report.pane = { session, gone: true, processes_stopped: [], processes_alive: [] };
+          else if (!await this.owns(tmux, w)) {
+            report.pane = { session, gone: false, note: 'not this worker\'s session; left alone' };
+            unconfirmed.push(`pane: a tmux session ${session} exists but carries neither this worker's AGENT_LINK_WORKER tag nor its recorded pane; left alone`);
+          } else {
+            const panes = await tmux('list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_pid}');
+            const pids = panes.code === 0 ? panes.stdout.split('\n').map(Number).filter(Boolean) : [];
+            const leftovers = await this.procs.stopTrees(pids);
+            await tmux('kill-session', '-t', `=${session}`);
+            const gone = (await tmux('has-session', '-t', `=${session}`)).code !== 0;
+            report.pane = { session, gone, processes_stopped: leftovers.stopped, processes_alive: leftovers.alive };
+            if (!gone) unconfirmed.push(`pane: tmux session ${session} is still there`);
+            if (leftovers.alive.length) unconfirmed.push(`pane processes still alive: ${leftovers.alive.join(', ')}`);
+          }
         }
       }
       this.store.transaction(() => {

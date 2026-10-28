@@ -36,6 +36,11 @@ function seconds(value: string | undefined, fallback: number) {
   if (!m) throw new Error(`invalid duration: ${value} (use 90s, 2m or 500ms)`);
   return Number(m[1]) * (m[2] === 'ms' ? 1 : m[2] === 'm' ? 60_000 : 1000);
 }
+/** The server a plain `tmux` would use: AGENT_LINK_TMUX, the enclosing tmux's socket, or tmux's default path. */
+function predictedSocket() {
+  return process.env.AGENT_LINK_TMUX ?? process.env.TMUX?.split(',')[0] ??
+    join(process.env.TMUX_TMPDIR ?? '/tmp', `tmux-${process.getuid?.()}`, 'default');
+}
 /** The tmux binary as an absolute path (recorded so the daemon can reach the same server), or undefined. */
 function tmuxBinary() {
   const bin = process.env.AGENT_LINK_TMUX_BIN ?? which('tmux');
@@ -131,11 +136,17 @@ async function spawnCodex(argv: string[]) {
     const args = [codex, '--remote', `unix://${proxy}`, '-C', cwd, '-c', 'check_for_update_on_startup=false',
       ...(o.model ? ['-m', o.model] : []), ...(o.effort ? ['-c', `model_reasoning_effort=${JSON.stringify(o.effort)}`] : [])];
     await writeFile(launch, `#!/bin/sh\n# agent-link spawn: worker ${w.name}\nexec ${args.map(quote).join(' ')} -- "$(cat ${quote(kickoffFile)})"\n`, { mode: 0o700, flag: 'wx' });
+    // Recorded before it exists, so a CLI killed right after creating it still leaves the daemon a session to reap.
+    // The session carries AGENT_LINK_WORKER=<id>; the daemon only kills a session with that tag (a same-named one is left alone).
+    w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: predictedSocket() });
     const created = await server('new-session', '-d', '-s', session, '-x', '200', '-y', '50', '-c', cwd, '-e', `PATH=${process.env.PATH ?? ''}`,
-      ...env.flatMap(pair => ['-e', pair]), '-P', '-F', '#{pane_id} #{pane_pid} #{socket_path}', '/bin/sh', launch,
+      '-e', `AGENT_LINK_WORKER=${w.id}`, ...env.flatMap(pair => ['-e', pair]), '-P', '-F', '#{pane_id} #{pane_pid} #{socket_path}', '/bin/sh', launch,
       // The new pane is the sequence's current target; keep it after an exit so its last screen can be reported.
       ';', 'set-option', '-p', 'remain-on-exit', 'on');
-    if (created.code) throw new Failure('launch_failed', `tmux new-session failed: ${created.stderr.trim()}`);
+    if (created.code) {
+      w = await owner('worker.update', { id: w.id, tmux_session: null, tmux_socket: null });
+      throw new Failure('launch_failed', `tmux new-session failed: ${created.stderr.trim()}`);
+    }
     const [id, pid, socket] = created.stdout.trim().split('\n')[0].split(' ');
     pane = { id, pid: Number(pid), socket };
     w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: socket, pane_id: id, pane_pid: pane.pid });
@@ -178,7 +189,7 @@ async function spawnCodex(argv: string[]) {
     try {
       // The record may not have the pane yet (that update can be what failed); give it what this process knows.
       if (pane) await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: pane.socket, pane_id: pane.id, pane_pid: pane.pid });
-      cleanup = await owner('worker.kill', { id: w.id, state: 'failed', reason: `${failure.state}: ${failure.message}` }, KILL_TIMEOUT);
+      cleanup = await owner('worker.kill', { id: w.id, state: 'failed', reason: `${failure.state}: ${failure.message}`, tmux_bin: tmuxBin }, KILL_TIMEOUT);
     } catch (e) { cleanup = { error: `daemon cleanup failed: ${String(e)}` }; }
     // Whatever the daemon could or couldn't do, the pane this process created must not outlive the failure.
     if (pane && cleanup.pane?.gone !== true) cleanup.local = await stopLocally(tmuxBin, pane, session).catch(e => ({ error: String(e) }));
@@ -194,7 +205,7 @@ async function kill(argv: string[]) {
   if (positionals.length !== 1) throw new Error('usage: agent-link kill <worker> [--remove-worktree]');
   const [w] = await owner('workers', { name: positionals[0] });
   if (!w) throw new Error(`no worker named ${positionals[0]}`);
-  const report = await owner('worker.kill', { id: w.id, state: 'killed' }, KILL_TIMEOUT);
+  const report = await owner('worker.kill', { id: w.id, state: 'killed', tmux_bin: tmuxBinary() }, KILL_TIMEOUT);
   if (w.worktree) {
     let action = 'kept';
     if (o['remove-worktree']) {

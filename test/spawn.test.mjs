@@ -466,3 +466,36 @@ test('worker events: a silent turn is not excused by a message from the next tur
   await sleep(3000);
   assert.equal(quiet('turn-b').length, 0, 'turn B did message the orchestrator');
 });
+
+// The CLI can die between `tmux new-session` and recording the pane: the daemon has only the session it was told about.
+test('abandon: a session created before its pane was recorded is reaped; a same-named session it did not create is left alone', async t => {
+  const h = await harness(t);
+  const lease = () => { const c = spawn('sleep', ['30'], { stdio: 'ignore' }); return c; };
+  const reserve = async (name, spawner) => (await h.owner('worker.reserve', { name, cwd: h.work, tmux_bin: execFileSync('which', ['tmux'], { encoding: 'utf8' }).trim(), spawner_pid: spawner.pid })).worker;
+  const ours = lease(), foreign = lease();
+  const a = await reserve('early', ours), b = await reserve('other', foreign);
+  for (const w of [a, b]) await h.owner('worker.update', { id: w.id, tmux_session: `al-${w.name}`, tmux_socket: h.tmuxSocket });
+  h.tmux('new-session', '-d', '-s', 'al-early', '-e', `AGENT_LINK_WORKER=${a.id}`, 'sleep', '600');
+  h.tmux('new-session', '-d', '-s', 'al-other', 'sleep', '600'); // same name as the record, no tag: not ours
+  const panePid = s => Number(h.tmux('display-message', '-p', '-t', `=${s}:`, '#{pane_pid}'));
+  const earlyPid = panePid('al-early'), otherPid = panePid('al-other');
+  ours.kill('SIGKILL'); foreign.kill('SIGKILL');
+  const reaped = async name => { const [x] = await h.owner('workers', { name }); return x.state === 'failed' && x; };
+  assert.match((await until(() => reaped('early'), 'early reaped', 10_000)).reason, /^spawn_abandoned/);
+  await until(() => reaped('other'), 'other reaped', 10_000);
+  assert.ok(!sessions(h).includes('al-early')); assert.equal(alive(earlyPid), false);
+  assert.ok(sessions(h).includes('al-other'), 'an untagged session is never killed'); assert.equal(alive(otherPid), true);
+});
+
+test('kill: a previous-release record (no tmux binary, untagged session) still has its session stopped', async t => {
+  const h = await harness(t);
+  const [pane, pid, socket] = h.tmux('new-session', '-d', '-s', 'al-legacy', '-P', '-F', '#{pane_id} #{pane_pid} #{socket_path}', 'sleep', '600').trim().split(' ');
+  const now = Date.now();
+  h.daemon.store.insertWorker({ id: 'wk_legacy', name: 'legacy', request_id: null, state: 'ready', reason: null, created: now, updated: now,
+    cwd: h.work, worktree: null, branch: null, scope_path: null, scope_sha256: null, orchestrator: null, hang_minutes: 20,
+    endpoint_id: null, thread_id: null, pid: null, pid_start: null, tmux_session: 'al-legacy', tmux_socket: socket, pane_id: pane, pane_pid: Number(pid),
+    codex_bin: null, kickoff_turn: null, joined_ms: null, ready_ms: null, tmux_bin: null, spawner_pid: null, spawner_start: null });
+  const r = await h.cli(['kill', 'legacy', '--json']);
+  assert.equal(r.code, 0, r.stdout); assert.equal(r.json.pane.gone, true);
+  assert.ok(!sessions(h).includes('al-legacy')); assert.equal(alive(Number(pid)), false);
+});
