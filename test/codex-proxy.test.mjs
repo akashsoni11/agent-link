@@ -314,4 +314,19 @@ test('native Codex proxy: opt-in steer delivers into the running turn; refusal w
   assert.equal(store.message(refused.id).state, 'delivered'); assert.equal(starts().length, 2);
   assert.doesNotMatch(starts()[1].params.input[0].text, /Delivered into your running turn/);
   assert.match(starts()[1].params.input[0].text, /\n\nrefused$/);
+
+  // A refused steer added nothing, so the turn agent-link started for a request still forwards its clean answer.
+  emit('turn/completed', { threadId: 'steer-thread', turn: { id: 'native-turn-2', status: 'completed' } });
+  const clean = send('clean-request', 'request');
+  await router.tick();
+  assert.equal(starts().length, 3); assert.equal(store.message(clean.id).turn_id, 'native-turn-3');
+  busy = true; refuse = true; emit('turn/started', { threadId: 'steer-thread', turn: { id: 'native-turn-3', status: 'inProgress' } });
+  await until(() => store.endpoint(target.id).activity === 'busy');
+  const bounced = send('bounced');
+  await router.tick();
+  assert.equal(steers().at(-1).params.expectedTurnId, 'native-turn-3'); assert.equal(store.message(bounced.id).state, 'queued');
+  emit('item/completed', { threadId: 'steer-thread', turnId: 'native-turn-3', item: { type: 'agentMessage', text: 'clean original answer', phase: 'final_answer' } });
+  busy = false; refuse = false; emit('turn/completed', { threadId: 'steer-thread', turn: { id: 'native-turn-3', status: 'completed' } });
+  await until(() => store.message(clean.id).request_state === 'answered');
+  assert.equal(fromTarget().find(m => m.in_reply_to === clean.id).body, 'clean original answer');
 });

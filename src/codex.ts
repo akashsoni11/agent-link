@@ -12,7 +12,7 @@ import { peerPid } from './peer-pid.js';
 import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
 
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
-type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean };
+type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number };
 class Tunnel {
   current?: string;
   /** The real thread last refused as UNTESTED_VERSION, re-bound if its version is admitted later. */
@@ -209,7 +209,8 @@ export class Codex implements Adapter {
         w.stalled = true; w.clean = false;
         this.store.notice(m, 'native turn stalled for five minutes; awaiting confirmed idle');
       }
-      if (w.complete && m.state === 'delivered' && w.turn === m.turn_id) {
+      // A steer still in flight decides whether the turn carries peer input; its answer waits for that outcome.
+      if (w.complete && !w.steers && m.state === 'delivered' && w.turn === m.turn_id) {
         this.router.completed(m.id, w.turn!, w.answer, w.clean);
         t.owned = undefined;
       }
@@ -233,11 +234,11 @@ export class Codex implements Adapter {
       // A stalled/uncertain turn must be confirmed idle; never forward its output as a clean answer.
       t.owned.clean = false; t.owned = undefined;
     }
-    const owned: Owned = { message: message.id, answer: '', clean: true, complete: false, last: Date.now(), stalled: false };
+    const owned: Owned = { message: message.id, answer: '', clean: true, complete: false, last: Date.now(), stalled: false, steers: 0 };
     t.owned = owned;
     try {
       const result = await t.call('turn/start', { threadId: endpoint.native, input: [{ type: 'text', text }] });
-      owned.turn = result.turn.id; t.active ??= owned.turn;
+      owned.turn = result.turn.id; t.active = owned.turn;
       return { state: 'delivered', turn: owned.turn };
     } catch (error) {
       owned.clean = false;
@@ -256,16 +257,21 @@ export class Codex implements Adapter {
     if (!t) return { state: 'gone', reason: 'no TUI is attached through the agent-link native proxy' };
     const turn = t.active;
     if (!turn) return { state: 'busy' };
-    // Before sending: the turn may complete before Codex acknowledges the steer. Once it may carry peer input,
-    // its final answer is no longer one request's answer (kept unclean even if the steer is then refused).
-    if (t.owned && (!t.owned.turn || t.owned.turn === turn)) t.owned.clean = false;
+    // The turn may complete before Codex answers the steer, so its automatic answer is held until then.
+    const owned = t.owned && (!t.owned.turn || t.owned.turn === turn) ? t.owned : undefined;
+    if (owned) owned.steers++;
     try {
       const result = await t.call('turn/steer', { threadId: endpoint.native, expectedTurnId: turn, input: [{ type: 'text', text }] });
+      // The turn now carries peer input, so its final answer is no longer one request's answer.
+      if (owned) owned.clean = false;
       return { state: 'delivered', turn: result?.turnId ?? turn };
     } catch (error) {
       // Refused (turn ended, review/compact turn, ...): nothing was added; wait for idle and turn/start.
       if (error instanceof NativeError) { t.steerRefused = turn; return { state: 'busy' }; }
+      if (owned) owned.clean = false; // uncertain: the input may have been added
       throw error;
+    } finally {
+      if (owned) { owned.steers--; setImmediate(() => this.flush()); }
     }
   }
   async close() {
