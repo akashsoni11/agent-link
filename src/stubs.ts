@@ -17,7 +17,8 @@ export class Stubs {
   socket(id: string) { return this.rows.get(id)?.socket; }
   async refresh() {
     const joined = this.router.store.endpoints().filter(e => e.joined && ['codex', 'grok', 'service'].includes(e.harness));
-    for (const [id, stub] of this.rows) if (!joined.some(e => e.id === id && e.generation === stub.endpoint.generation)) await this.remove(stub);
+    // A renamed endpoint (a spawned worker's pinned name) re-registers so Claude addresses it by that name.
+    for (const [id, stub] of this.rows) if (!joined.some(e => e.id === id && e.generation === stub.endpoint.generation && e.name === stub.endpoint.name)) await this.remove(stub);
     for (const e of joined) if (!this.rows.has(e.id)) await this.add(e);
   }
   private async add(endpoint: Endpoint) {

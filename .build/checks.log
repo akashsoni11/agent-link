@@ -314,3 +314,7 @@
 2026-10-28T06:28:33Z	ex6-compare	0	2	bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0	b5c3214609ab
 2026-10-28T06:28:34Z	ex5	1	124	node scripts/live-steer.mjs	b5c3214609ab
 2026-10-28T06:30:53Z	ex5	0	19	node scripts/live-steer.mjs	b5c3214609ab
+2026-10-28T09:35:50Z	spawn-dev	1	4	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs	be6e792e3469
+2026-10-28T09:36:08Z	spawn-dev	1	31	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs	4b7cc6407367
+2026-10-28T09:36:54Z	spawn-dev	0	23	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs	23233aad9914
+2026-10-28T09:37:23Z	tests	0	25	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	23233aad9914

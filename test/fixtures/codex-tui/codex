@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// Fake Codex TUI for spawn tests: speaks just enough of the app-server protocol through agent-link's proxy.
+// FAKE_CODEX_MODE: ok (default) | trust | update | nojoin | silent | crash. FAKE_CODEX_VERSION sets the reported CLI version.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import WebSocket from 'ws';
+const argv = process.argv.slice(2);
+if (process.env.FAKE_CODEX_LOG) writeFileSync(join(process.env.FAKE_CODEX_LOG, `argv-${process.pid}.json`), JSON.stringify({ argv, pid: process.pid, env: { PATH: process.env.PATH, FAKE_MARK: process.env.FAKE_MARK } }));
+if (argv[0] === 'app-server') process.exit(0);
+const mode = process.env.FAKE_CODEX_MODE ?? 'ok';
+const value = flag => argv[argv.indexOf(flag) + 1];
+const cwd = value('-C'), prompt = argv.includes('--') ? argv[argv.indexOf('--') + 1] : '';
+const stay = () => setInterval(() => {}, 1 << 30);
+process.on('SIGTERM', () => process.exit(0));
+if (mode === 'crash') { console.log('fake codex: crashing'); process.exit(3); }
+if (mode === 'trust') { console.log(`> You are in ${cwd}\n\n  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk.\n\n› 1. Yes, continue\n  2. No, quit`); stay(); }
+else if (mode === 'update') { console.log('✨ Update available! 0.164.0 -> 0.165.0\n\n› 1. Update now (runs `npm install -g @openai/codex`)\n  2. Skip'); stay(); }
+else if (mode === 'nojoin') { console.log('fake codex: starting, never joining'); stay(); }
+else {
+  const ws = new WebSocket(`ws+unix://${value('--remote').slice('unix://'.length)}:/`);
+  let id = 0; const pending = new Map();
+  const request = (method, params) => new Promise(resolve => { pending.set(++id, resolve); ws.send(JSON.stringify({ id, method, params })); });
+  ws.on('message', data => {
+    const m = JSON.parse(data.toString());
+    if (m.id !== undefined && !m.method && pending.has(m.id)) { pending.get(m.id)(m.result); pending.delete(m.id); return; }
+    if (m.method === 'item/completed' && m.params?.item?.type === 'agentMessage') console.log(`codex: ${m.params.item.text}`);
+    if (m.method) console.log(`event ${m.method}`);
+  });
+  ws.on('close', () => process.exit(0));
+  ws.on('open', async () => {
+    await request('initialize', { clientInfo: { name: 'fake-tui', version: process.env.FAKE_CODEX_VERSION ?? '0.164.0' } });
+    const { thread } = await request('thread/start', { cwd });
+    console.log(`fake codex: thread ${thread.id}`);
+    if (mode !== 'silent') await request('turn/start', { threadId: thread.id, input: [{ type: 'text', text: prompt }] });
+  });
+  stay();
+}

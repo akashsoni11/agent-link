@@ -20,6 +20,19 @@ export type Message = {
   request_state: 'open' | 'answered' | 'unanswered' | null;
   updated_seq?: number; resent_from?: string | null;
 };
+export type WorkerState = 'spawning' | 'starting' | 'ready' | 'failed' | 'killed' | 'exited';
+/** A Codex TUI that `agent-link spawn` started in tmux; its endpoint is bound by pid, never by name or cwd. */
+export type Worker = {
+  id: string; name: string; request_id: string | null; state: WorkerState; reason: string | null;
+  created: number; updated: number; cwd: string; worktree: string | null; branch: string | null;
+  scope_path: string | null; scope_sha256: string | null; orchestrator: string | null; hang_minutes: number;
+  endpoint_id: string | null; thread_id: string | null; pid: number | null; pid_start: string | null;
+  tmux_session: string | null; tmux_socket: string | null; pane_id: string | null; pane_pid: number | null;
+  codex_bin: string | null; kickoff_turn: string | null; joined_ms: number | null; ready_ms: number | null;
+};
+export const LIVE_WORKER: WorkerState[] = ['spawning', 'starting', 'ready'];
+const WORKER_FIELDS = ['state', 'reason', 'worktree', 'branch', 'endpoint_id', 'thread_id', 'pid', 'pid_start', 'tmux_session', 'tmux_socket',
+  'pane_id', 'pane_pid', 'codex_bin', 'kickoff_turn', 'joined_ms', 'ready_ms'] as const;
 export const uid = (prefix: string) => `${prefix}_${randomUUID()}`;
 
 /** Only the daemon opens this database. Every acceptance and reply closure is atomic. */
@@ -51,6 +64,12 @@ export class Store {
       CREATE TABLE IF NOT EXISTS notices (
         id TEXT PRIMARY KEY, message_id TEXT NOT NULL, reason TEXT NOT NULL,
         sent INTEGER NOT NULL DEFAULT 0, UNIQUE(message_id,reason));
+      CREATE TABLE IF NOT EXISTS workers (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, request_id TEXT UNIQUE, state TEXT NOT NULL, reason TEXT,
+        created INTEGER NOT NULL, updated INTEGER NOT NULL, cwd TEXT NOT NULL, worktree TEXT, branch TEXT,
+        scope_path TEXT, scope_sha256 TEXT, orchestrator TEXT, hang_minutes REAL NOT NULL,
+        endpoint_id TEXT, thread_id TEXT, pid INTEGER, pid_start TEXT, tmux_session TEXT, tmux_socket TEXT,
+        pane_id TEXT, pane_pid INTEGER, codex_bin TEXT, kickoff_turn TEXT, joined_ms INTEGER, ready_ms INTEGER);
     `);
     // Additive, atomic migration of pre-owner-API mailboxes.
     this.transaction(() => {
@@ -122,6 +141,7 @@ export class Store {
       .run(row.id, row.native, row.harness, generation, row.name, row.cwd, 1, row.seen, row.binding, row.activity, row.pid);
     return row;
   }
+  rename(id: string, name: string) { this.db.prepare('UPDATE endpoints SET name=? WHERE id=?').run(name, id); }
   leave(id: string) { this.db.prepare("UPDATE endpoints SET joined=0,left_at=?,activity='unknown' WHERE id=? AND joined=1").run(Date.now(), id); }
   activity(id: string, activity: Endpoint['activity']) {
     this.db.prepare('UPDATE endpoints SET activity=? WHERE id=? AND joined=1').run(activity ?? 'unknown', id);
@@ -206,6 +226,20 @@ export class Store {
     const prior = this.diagnostics.get(source) ?? [];
     if (!rows.length) { this.diagnostics.delete(source); return; }
     this.diagnostics.set(source, rows.slice(0, 1000).map(row => ({ ...row, since: prior.find(p => p.harness === row.harness && p.pid === row.pid && p.native === row.native && p.code === row.code)?.since ?? Date.now() })));
+  }
+  workers(): Worker[] { return this.db.prepare('SELECT * FROM workers ORDER BY created,rowid').all() as Worker[]; }
+  insertWorker(w: Worker) {
+    const keys = Object.keys(w) as (keyof Worker)[];
+    this.db.prepare(`INSERT INTO workers(${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => w[k] as any));
+  }
+  updateWorker(id: string, changes: Partial<Pick<Worker, typeof WORKER_FIELDS[number]>>) {
+    const entries = Object.entries(changes);
+    for (const [key] of entries) if (!(WORKER_FIELDS as readonly string[]).includes(key)) throw new Error('invalid worker patch');
+    this.db.prepare(`UPDATE workers SET ${[...entries.map(([key]) => `${key}=?`), 'updated=?'].join(',')} WHERE id=?`)
+      .run(...entries.map(([, value]) => (value ?? null) as any), Date.now(), id);
+  }
+  candidatesPid(source: string, pid: number | null) {
+    for (const row of this.diagnostics.get(source) ?? []) if (row.pid === null) row.pid = pid;
   }
   paused() { return this.db.prepare("SELECT value FROM settings WHERE key='paused'").get()?.value === 'true'; }
   pause(value: boolean) {

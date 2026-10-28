@@ -15,11 +15,15 @@ import { acquireLock } from './lock.js';
 import { Grok, type GrokOptions } from './grok.js';
 import { ownerRead, Subscriptions } from './owner.js';
 import { APIError } from './errors.js';
+import { Workers, type WorkerOptions } from './workers.js';
 
 export type Configuration = {
   codex?: false | { backend?: string; steer?: boolean };
   peers?: false | { registry?: string; socketDir?: string };
   grok?: false | Omit<GrokOptions, 'mcpScript' | 'toolSocket'>;
+  /** Owner scope files for `spawn --scope <name>`; default ~/.config/agent-link/scopes. */
+  scopes?: string;
+  workers?: Omit<WorkerOptions, 'scopes'>;
 };
 async function configuration(): Promise<Configuration> {
   try { return JSON.parse(await readFile(join(stateDir(), 'config.json'), 'utf8')); }
@@ -31,12 +35,22 @@ export async function startDaemon() {
   const lock = await acquireLock(dir);
   let store: Store | undefined; let router: Router | undefined;
   let peers: Peers | undefined; let stubs: Stubs | undefined; let codex: Codex | undefined; let grok: Grok | undefined;
+  let workers: Workers | undefined;
+  const managedBackend = join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
+  const backend = config.codex === false ? undefined : config.codex?.backend ?? managedBackend;
   let ready = false; let stopping = false; let subscriptions: Subscriptions | undefined;
   const server = await listen(toolSocket(), async request => {
     if (!store || !router || !ready) throw new APIError('STARTING', 'daemon is starting');
     switch (request.method) {
       case 'hello': case 'endpoints': case 'candidates': case 'messages': return ownerRead(store, router, request);
       case 'resolve': return router.ownerResolve(request);
+      case 'workers': return workers!.list(request);
+      case 'escalations': return workers!.escalations();
+      case 'worker.reserve': return workers!.reserve(request);
+      case 'worker.bind': return workers!.bind(request);
+      case 'worker.update': return workers!.update(request);
+      case 'worker.stop': return workers!.stop(request);
+      case 'worker.killed': return workers!.killed(request);
       case 'list': return store.endpoints().filter(e => e.joined);
       case 'pause': store.pause(true); return { paused: true };
       case 'resume': store.pause(false); return { paused: false };
@@ -45,6 +59,7 @@ export async function startDaemon() {
         queued: store.messages().filter(m => m.state === 'queued').length,
         unknown: store.messages().filter(m => m.state === 'unknown').length,
         proxy: codex ? join(dir, 'codex.sock') : null,
+        codex_backend: backend ?? null, managed_backend: backend === managedBackend,
         readiness: { codex: !!codex, peers: !!peers, grok: !!grok } };
       case 'tool': {
         const meta = request.meta;
@@ -106,8 +121,7 @@ export async function startDaemon() {
       router.adapters.set('claude', peers); router.adapters.set('pi', peers);
     }
     if (config.codex !== false) {
-      codex = new Codex(store, router, join(dir, 'codex.sock'), config.codex?.backend ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock'),
-        undefined, admittedFile(dir));
+      codex = new Codex(store, router, join(dir, 'codex.sock'), backend!, undefined, admittedFile(dir));
       codex.steering = config.codex?.steer === true;
       await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
     }
@@ -115,6 +129,7 @@ export async function startDaemon() {
       grok = new Grok(store, router, { ...config.grok, mcpScript: fileURLToPath(new URL('./mcp.js', import.meta.url)), toolSocket: toolSocket() });
       router.adapters.set('grok', grok);
     }
+    workers = new Workers(store, router, codex, service, { ...config.workers, scopes: config.scopes }, backend);
     let lastDiscovery = 0;
     const tick = () => {
       if (stopping) return;
@@ -124,7 +139,7 @@ export async function startDaemon() {
           .catch(error => console.error(String(error))).finally(() => { lastDiscovery = Date.now(); discovery = undefined; });
       }
       if (stubs && !projection) projection = stubs.refresh().catch(error => console.error(String(error))).finally(() => { projection = undefined; });
-      store!.pruneEvents(); codex?.flush(); grok?.flush(); router!.expire(); router!.drainNotices(service);
+      store!.pruneEvents(); codex?.flush(); grok?.flush(); workers!.tick(); router!.expire(); router!.drainNotices(service);
       void router!.tick().catch(error => console.error(String(error)));
     };
     ready = true;

@@ -12,6 +12,13 @@ import { peerPid } from './peer-pid.js';
 import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './admitted.js';
 
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
+/** What the proxy has seen of one native thread's turns, kept across tunnel reconnects for worker status. */
+export type Track = {
+  active?: string; started?: number; busy_since?: number; last_event: number; answer: string;
+  completed?: { id: string; status: string; answer: string; started: number | null; at: number };
+  /** Native server requests (approvals, user input) the TUI has not answered yet. */
+  waiting: Map<string, { method: string; since: number }>;
+};
 type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number };
 class Tunnel {
   current?: string;
@@ -50,6 +57,7 @@ class Tunnel {
     try {
       const m = JSON.parse(data.toString());
       if (m.id !== undefined && m.method) this.requests.set(String(m.id), m.method);
+      if (m.id !== undefined && !m.method && this.current) this.owner.track(this.current).waiting.delete(String(m.id));
       if (m.method === 'thread/unsubscribe' && m.params?.threadId === this.current) this.owner.unbind(this);
       if (/^turn\/(start|steer|interrupt)$/.test(m.method ?? '') && m.params?.threadId === this.current)
         this.owner.contaminate(this.current);
@@ -92,6 +100,13 @@ export class Codex implements Adapter {
   /** `allowlist`: the watcher's codex-admitted.json, re-read when it changes; none admits only the built-in range. */
   constructor(readonly store: Store, readonly router: Router, readonly socket: string, readonly backend: string,
     readonly diagnostic: (s: string) => void = console.error, readonly allowlist?: string) {}
+  readonly tracks = new Map<string, Track>();
+  track(native: string): Track {
+    let track = this.tracks.get(native);
+    if (!track) this.tracks.set(native, track = { last_event: Date.now(), answer: '', waiting: new Map() });
+    return track;
+  }
+  tunnel(native: string) { return [...this.tunnels].find(t => t.alive && t.current === native); }
   /** Re-reads the allowlist and joins open sessions whose refused version it now admits, without a reconnect. */
   readmit() {
     this.admitted = readAdmitted(this.allowlist);
@@ -120,6 +135,8 @@ export class Codex implements Adapter {
           const tunnel = new Tunnel(downstream, upstream, this); this.tunnels.add(tunnel);
           void peerPid(request.socket).then(pid => {
             tunnel.pid = pid;
+            // A refusal recorded before the lookup finished still names the refused process.
+            if (tunnel.alive) this.store.candidatesPid(tunnel.diagnosticKey, pid);
             if (!tunnel.alive || !tunnel.current) return;
             const e = this.store.endpoints().find(e => e.joined && e.harness === 'codex' && e.native === tunnel.current);
             if (e) this.store.db.prepare('UPDATE endpoints SET pid=? WHERE id=?').run(pid, e.id);
@@ -156,7 +173,8 @@ export class Codex implements Adapter {
     this.store.candidatesFrom(t.diagnosticKey, []);
     const old = this.store.endpoints().find(e => e.harness === 'codex' && e.native === thread.id);
     // The native id is never inferred from timing/cwd. A successful TUI RPC response names it.
-    this.store.join({ native: thread.id, harness: 'codex', name: thread.name || `codex-${thread.id.slice(-8)}`,
+    // The first name seen (or the one spawn pinned) is kept: Codex retitles threads, and peers address by name.
+    this.store.join({ native: thread.id, harness: 'codex', name: old?.name ?? (thread.name || `codex-${thread.id.slice(-8)}`),
       cwd: thread.cwd, binding: `${this.backend}:${thread.id}`, seen: old?.seen ?? Date.now(), pid: t.pid,
       activity: thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown' });
   }
@@ -176,6 +194,7 @@ export class Codex implements Adapter {
     if (t.current && (!p.threadId || p.threadId === t.current)) {
       if (event.method === 'turn/started') t.active = p.turn?.id ?? p.turnId;
       if (event.method === 'turn/completed' || (event.method === 'thread/status/changed' && p.status?.type !== 'active')) t.active = undefined;
+      this.observe(this.track(t.current), event);
       const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === t.current && e.joined);
       if (e) {
         if (event.method === 'turn/started') this.store.activity(e.id, 'busy');
@@ -199,6 +218,26 @@ export class Codex implements Adapter {
       owned.complete = true;
       if (p.turn?.status !== 'completed') owned.clean = false;
       setImmediate(() => this.flush());
+    }
+  }
+  private observe(track: Track, event: any) {
+    if (!event.method) return; // responses to the TUI's own requests are not turn progress
+    const p = event.params ?? {}; const now = Date.now(); track.last_event = now;
+    if (event.id !== undefined && /requestApproval|requestUserInput|elicitation/.test(event.method ?? ''))
+      track.waiting.set(String(event.id), { method: event.method, since: now });
+    if (event.method === 'serverRequest/resolved' && p.requestId !== undefined) track.waiting.delete(String(p.requestId));
+    if (event.method === 'turn/started') {
+      track.active = p.turn?.id ?? p.turnId; track.started = now; track.busy_since ??= now; track.answer = '';
+    }
+    if (event.method === 'item/completed' && p.item?.type === 'agentMessage' && (!p.item.phase || p.item.phase === 'final_answer') &&
+      (!p.turnId || !track.active || p.turnId === track.active)) track.answer = p.item.text ?? '';
+    if (event.method === 'turn/completed') {
+      const id = p.turn?.id ?? p.turnId ?? track.active;
+      if (id) track.completed = { id, status: p.turn?.status ?? 'unknown', answer: track.answer, started: track.active === id ? track.started ?? null : null, at: now };
+      track.active = undefined; track.started = undefined; track.busy_since = undefined; track.answer = ''; track.waiting.clear();
+    }
+    if (event.method === 'thread/status/changed') {
+      if (p.status?.type === 'active') track.busy_since ??= now; else track.busy_since = undefined;
     }
   }
   flush() {
