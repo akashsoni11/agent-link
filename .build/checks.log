@@ -364,3 +364,13 @@
 2026-10-28T10:31:47Z	ex3	0	22	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=kill test/spawn.test.mjs	a334a91be0d5
 2026-10-28T10:32:10Z	ex4	0	28	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=worker\ events test/spawn.test.mjs	a334a91be0d5
 2026-10-28T10:32:37Z	ex5	0	111	bash -c env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ node\ --test\ --test-name-pattern=\'workers\ migration\'\ test/queue.test.mjs\ \&\&\ env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ npm\ test\ \&\&\ node\ scripts/live-spawn.mjs	a334a91be0d5
+2026-10-28T10:38:16Z	review-fixes-2	0	3	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=pane\ was\ recorded\|previous-release\ record\|untagged\ earlier test/spawn.test.mjs	7d7e68976184
+2026-10-28T10:38:31Z	review-fixes-2-before	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=untagged\ earlier test/spawn.test.mjs	5ea4c41cbbc0
+2026-10-28T10:38:33Z	build	0	1	npm run build	7d7e68976184
+2026-10-28T10:38:34Z	typecheck	0	1	npx tsc --noEmit -p .	7d7e68976184
+2026-10-28T10:38:35Z	ex1	0	9	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=abandon test/spawn.test.mjs	7d7e68976184
+2026-10-28T10:38:44Z	ex2	0	10	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=spawn\ robust test/spawn.test.mjs	7d7e68976184
+2026-10-28T10:38:54Z	ex3	0	22	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=kill test/spawn.test.mjs	7d7e68976184
+2026-10-28T10:39:16Z	ex4	0	27	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=worker\ events test/spawn.test.mjs	7d7e68976184
+2026-10-28T10:39:43Z	ex5	1	85	bash -c env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ node\ --test\ --test-name-pattern=\'workers\ migration\'\ test/queue.test.mjs\ \&\&\ env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ npm\ test\ \&\&\ node\ scripts/live-spawn.mjs	7d7e68976184
+2026-10-28T10:41:26Z	ex5	0	109	bash -c env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ node\ --test\ --test-name-pattern=\'workers\ migration\'\ test/queue.test.mjs\ \&\&\ env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ npm\ test\ \&\&\ node\ scripts/live-spawn.mjs	7d7e68976184

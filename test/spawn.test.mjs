@@ -474,7 +474,7 @@ test('abandon: a session created before its pane was recorded is reaped; a same-
   const reserve = async (name, spawner) => (await h.owner('worker.reserve', { name, cwd: h.work, tmux_bin: execFileSync('which', ['tmux'], { encoding: 'utf8' }).trim(), spawner_pid: spawner.pid })).worker;
   const ours = lease(), foreign = lease();
   const a = await reserve('early', ours), b = await reserve('other', foreign);
-  for (const w of [a, b]) await h.owner('worker.update', { id: w.id, tmux_session: `al-${w.name}`, tmux_socket: h.tmuxSocket });
+  for (const w of [a, b]) await h.owner('worker.update', { id: w.id, tmux_session: `al-${w.name}`, tmux_socket: h.tmuxSocket, tmux_tag: 1 });
   h.tmux('new-session', '-d', '-s', 'al-early', '-e', `AGENT_LINK_WORKER=${a.id}`, 'sleep', '600');
   h.tmux('new-session', '-d', '-s', 'al-other', 'sleep', '600'); // same name as the record, no tag: not ours
   const panePid = s => Number(h.tmux('display-message', '-p', '-t', `=${s}:`, '#{pane_pid}'));
@@ -498,4 +498,20 @@ test('kill: a previous-release record (no tmux binary, untagged session) still h
   const r = await h.cli(['kill', 'legacy', '--json']);
   assert.equal(r.code, 0, r.stdout); assert.equal(r.json.pane.gone, true);
   assert.ok(!sessions(h).includes('al-legacy')); assert.equal(alive(Number(pid)), false);
+});
+
+test('kill: an untagged earlier record whose pane is gone still has its surviving session stopped', async t => {
+  const h = await harness(t);
+  const created = Date.now() - 1000;
+  const [pane, pid, socket] = h.tmux('new-session', '-d', '-s', 'al-leg2', '-P', '-F', '#{pane_id} #{pane_pid} #{socket_path}', 'sleep', '600').trim().split(' ');
+  const other = Number(h.tmux('new-window', '-d', '-t', '=al-leg2', '-P', '-F', '#{pane_pid}', 'sleep', '600').trim());
+  h.tmux('kill-pane', '-t', pane); // the recorded pane is gone; the session lives on in its other window
+  h.daemon.store.insertWorker({ id: 'wk_leg2', name: 'leg2', request_id: null, state: 'ready', reason: null, created, updated: created,
+    cwd: h.work, worktree: null, branch: null, scope_path: null, scope_sha256: null, orchestrator: null, hang_minutes: 20,
+    endpoint_id: null, thread_id: null, pid: null, pid_start: null, tmux_session: 'al-leg2', tmux_socket: socket, pane_id: pane, pane_pid: Number(pid),
+    codex_bin: null, kickoff_turn: null, joined_ms: null, ready_ms: 500, tmux_bin: execFileSync('which', ['tmux'], { encoding: 'utf8' }).trim(),
+    spawner_pid: null, spawner_start: null });
+  const r = await h.cli(['kill', 'leg2', '--json']);
+  assert.equal(r.code, 0, r.stdout); assert.equal(r.json.pane.gone, true);
+  assert.ok(!sessions(h).includes('al-leg2')); assert.equal(alive(other), false);
 });

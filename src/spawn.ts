@@ -138,7 +138,7 @@ async function spawnCodex(argv: string[]) {
     await writeFile(launch, `#!/bin/sh\n# agent-link spawn: worker ${w.name}\nexec ${args.map(quote).join(' ')} -- "$(cat ${quote(kickoffFile)})"\n`, { mode: 0o700, flag: 'wx' });
     // Recorded before it exists, so a CLI killed right after creating it still leaves the daemon a session to reap.
     // The session carries AGENT_LINK_WORKER=<id>; the daemon only kills a session with that tag (a same-named one is left alone).
-    w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: predictedSocket() });
+    w = await owner('worker.update', { id: w.id, tmux_session: session, tmux_socket: predictedSocket(), tmux_tag: 1 });
     const created = await server('new-session', '-d', '-s', session, '-x', '200', '-y', '50', '-c', cwd, '-e', `PATH=${process.env.PATH ?? ''}`,
       '-e', `AGENT_LINK_WORKER=${w.id}`, ...env.flatMap(pair => ['-e', pair]), '-P', '-F', '#{pane_id} #{pane_pid} #{socket_path}', '/bin/sh', launch,
       // The new pane is the sequence's current target; keep it after an exit so its last screen can be reported.

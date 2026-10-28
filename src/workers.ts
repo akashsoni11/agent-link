@@ -147,7 +147,7 @@ export class Workers {
   }
   update(r: any) {
     const w = this.worker(r.id);
-    const allowed = ['tmux_session', 'tmux_socket', 'pane_id', 'pane_pid', 'codex_bin', 'worktree', 'branch'] as const;
+    const allowed = ['tmux_session', 'tmux_socket', 'tmux_tag', 'pane_id', 'pane_pid', 'codex_bin', 'worktree', 'branch'] as const;
     const changes: any = {};
     for (const key of allowed) if (r[key] !== undefined) changes[key] = r[key];
     this.store.updateWorker(w.id, changes);
@@ -167,13 +167,21 @@ export class Workers {
   }
   /** Fence delivery, drop queued mail, stop the turn and its commands in the app-server, then the TUI and pane trees and the
    * tmux session; close the record. `unconfirmed` names every step that could not be shown to have stopped the work. */
-  /** Only a session spawn created is killed: it carries AGENT_LINK_WORKER=<id>, or (older records) still holds the recorded pane. */
+  /** Only a session spawn created is killed. A tagged record's session must carry AGENT_LINK_WORKER=<id>. A record from before
+   * tagging accepts its recorded pane, or a session created within that worker's spawn window: a same-named session that
+   * already existed would have made its `new-session` fail, and none can be created while it exists. */
   private async owns(tmux: (...args: string[]) => Promise<procs.Run>, w: Worker) {
     const tag = await tmux('show-environment', '-t', `=${w.tmux_session}`, 'AGENT_LINK_WORKER');
     if (tag.code === 0 && tag.stdout.trim() === `AGENT_LINK_WORKER=${w.id}`) return true;
-    if (!w.pane_id || !w.pane_pid) return false;
-    const pane = await tmux('display-message', '-p', '-t', w.pane_id, '#{session_name} #{pane_pid}');
-    return pane.code === 0 && pane.stdout.trim() === `${w.tmux_session} ${w.pane_pid}`;
+    if (w.tmux_tag) return false;
+    if (w.pane_id && w.pane_pid) {
+      const pane = await tmux('display-message', '-p', '-t', w.pane_id, '#{session_name} #{pane_pid}');
+      if (pane.code === 0 && pane.stdout.trim() === `${w.tmux_session} ${w.pane_pid}`) return true;
+    }
+    const created = await tmux('display-message', '-p', '-t', `=${w.tmux_session}:`, '#{session_created}');
+    const at = Number(created.stdout.trim()) * 1000;
+    const window = (w.ready_ms ?? 15 * 60_000) + 60_000;
+    return created.code === 0 && at >= Math.floor(w.created / 1000) * 1000 && at <= w.created + window;
   }
   private async stop(w: Worker, state: 'killed' | 'failed', reason?: string, tmuxHint?: string) {
     const unconfirmed: string[] = [];

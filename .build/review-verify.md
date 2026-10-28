@@ -1,11 +1,8 @@
 ## Findings
-
-- [FIXED] Reused-name kill targets old worker — `src/workers.ts:222` selects the live/latest record. Regression test passed: second thread interrupted, current TUI stopped, queued message failed.
-- [FIXED] Closely spaced completion events disappear — `src/codex.ts:241` retains completions; `src/workers.ts:284` processes each independently. Two turns completing 800 ms apart produced both notifications.
-- [FIXED] Trust-prompt paths truncate spaces — `src/spawn.ts:108` preserves whole path lines. Parser and spawn checks passed for both prompt layouts with spaces.
+- [FIXED] Abandoned spawn leaks its unrecorded tmux session — `src/spawn.ts:141` records session/socket before creation and adds a worker tag; daemon cleanup recognizes that tag without pane metadata. The added pre-pane-recording abandonment test passed.
+- [FIXED] Previous-release workers lack a tmux binary for cleanup — `src/workers.ts:207` now falls back to the CLI-supplied binary, daemon PATH, and standard locations. The previous-release kill test and migration check passed.
 
 ## New problems from the fixes
+- [regression] src/workers.ts:213 — Untagged workers created before this fix cannot have their surviving session killed after their recorded pane disappears, even with `tmux_bin` recorded. An isolated comparison with real tmux and in-memory stores confirmed `178d596` removed the session with no unconfirmed steps; `db05d22` returned `gone: false`, reported “not this worker’s session,” and left it running.
 
-- none
-
-VERDICT: PASS
+VERDICT: BLOCK
