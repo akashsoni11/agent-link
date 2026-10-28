@@ -270,3 +270,7 @@
 2026-10-23T20:44:23Z	ex3	0	1	node scripts/watch-e2e.mjs --differs	fc6d43afe952
 2026-10-23T20:44:24Z	ex1	0	56	node scripts/watch-e2e.mjs	fc6d43afe952
 2026-10-23T20:45:20Z	whitespace	0	0	git diff --check --cached 7365558	fc6d43afe952
+2026-10-28T06:15:42Z	build	0	1	npm run build	4d9776841498
+2026-10-28T06:16:08Z	ex1	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	f728150046e1
+2026-10-28T06:16:15Z	ex1	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	2b3b8482989d
+2026-10-28T06:16:25Z	ex1-before-fix	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	7b1f52ce7e2d

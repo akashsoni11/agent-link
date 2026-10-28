@@ -23,6 +23,10 @@ class Tunnel {
   pending = new Map<string, Pending>();
   requests = new Map<string, string>();
   owned?: Owned;
+  /** The thread's running turn, from turn/started or our own turn/start; steering needs its exact id. */
+  active?: string;
+  /** A turn that refused turn/steer is not steered again; its messages wait for idle. */
+  steerRefused?: string;
   alive = true;
   constructor(readonly downstream: WebSocket, readonly upstream: WebSocket, readonly owner: Codex) {}
   call(method: string, params: unknown, timeout = 30_000): Promise<any> {
@@ -83,6 +87,8 @@ export class Codex implements Adapter {
   private stopping = false;
   private versions = new Set<string>();
   admitted: Admission[] = [];
+  /** Owner opt-in (`config.codex.steer`): deliver into a busy thread's running turn with turn/steer. */
+  steering = false;
   /** `allowlist`: the watcher's codex-admitted.json, re-read when it changes; none admits only the built-in range. */
   constructor(readonly store: Store, readonly router: Router, readonly socket: string, readonly backend: string,
     readonly diagnostic: (s: string) => void = console.error, readonly allowlist?: string) {}
@@ -155,7 +161,7 @@ export class Codex implements Adapter {
       activity: thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown' });
   }
   unbind(t: Tunnel) {
-    const previous = t.current; t.current = undefined;
+    const previous = t.current; t.current = undefined; t.active = undefined;
     if (t.owned) t.owned.clean = false;
     if (previous && ![...this.tunnels].some(other => other !== t && other.alive && other.current === previous)) {
       const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === previous);
@@ -168,6 +174,8 @@ export class Codex implements Adapter {
   event(t: Tunnel, event: any) {
     const p = event.params ?? {}; const owned = t.owned;
     if (t.current && (!p.threadId || p.threadId === t.current)) {
+      if (event.method === 'turn/started') t.active = p.turn?.id ?? p.turnId;
+      if (event.method === 'turn/completed' || (event.method === 'thread/status/changed' && p.status?.type !== 'active')) t.active = undefined;
       const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === t.current && e.joined);
       if (e) {
         if (event.method === 'turn/started') this.store.activity(e.id, 'busy');
@@ -229,12 +237,33 @@ export class Codex implements Adapter {
     t.owned = owned;
     try {
       const result = await t.call('turn/start', { threadId: endpoint.native, input: [{ type: 'text', text }] });
-      owned.turn = result.turn.id;
+      owned.turn = result.turn.id; t.active ??= owned.turn;
       return { state: 'delivered', turn: owned.turn };
     } catch (error) {
       owned.clean = false;
       if (error instanceof NativeError && /busy|active turn|already.*running/i.test(error.message)) { t.owned = undefined; return { state: 'busy' }; }
       if (error instanceof NativeError) { t.owned = undefined; return { state: 'refused', reason: error.message }; }
+      throw error;
+    }
+  }
+  canSteer(endpoint: Endpoint) {
+    const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
+    return this.steering && !!t?.active && t.steerRefused !== t.active;
+  }
+  /** Peer input joins the running turn; only threadId, expectedTurnId and input are sent, never settings. */
+  async steer(endpoint: Endpoint, message: Message, text: string): Promise<Delivery> {
+    const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
+    if (!t) return { state: 'gone', reason: 'no TUI is attached through the agent-link native proxy' };
+    const turn = t.active;
+    if (!turn) return { state: 'busy' };
+    try {
+      const result = await t.call('turn/steer', { threadId: endpoint.native, expectedTurnId: turn, input: [{ type: 'text', text }] });
+      // The turn now carries peer input, so its final answer is no longer one request's answer.
+      if (t.owned && !t.owned.complete) t.owned.clean = false;
+      return { state: 'delivered', turn: result?.turnId ?? turn };
+    } catch (error) {
+      // Refused (turn ended, review/compact turn, ...): nothing was added; wait for idle and turn/start.
+      if (error instanceof NativeError) { t.steerRefused = turn; return { state: 'busy' }; }
       throw error;
     }
   }

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Store } from '../dist/store.js';
 import { Router } from '../dist/router.js';
 
@@ -128,4 +129,39 @@ test('delivery: native busy requeues, pause persists, other endpoints progress, 
   await r2.tick(); assert.equal(f.store.message(m.id).state, 'queued');
   busy = false; await r2.tick(); assert.equal(f.store.message(m.id).state, 'unknown');
   await r2.tick(); assert.equal(f.store.message(m.id).state, 'unknown');
+});
+
+test('busy wait: a joined busy target keeps queued messages past their deadline; requests get a fresh answer deadline', async t => {
+  const f = setup(t, { pair: 20, window: 600000, hop: 6, ttl: 200 }); const { router: r, store, a, b } = f;
+  const idle = f.peer('idle'), unknown = f.peer('unknown'), left = f.peer('left');
+  store.activity(b.id, 'busy'); store.activity(idle.id, 'idle');
+  let busy = true; const delivered = [];
+  r.adapters.set('codex', {
+    async probe(e) { return e.id === b.id && busy ? 'busy' : 'idle'; },
+    async deliver(e, m) { if (e.id !== b.id) return { state: 'busy' }; delivered.push(m.id); return { state: 'delivered', turn: `turn-${delivered.length}` }; },
+  });
+  const note = send(r, a, b, 'note'), request = send(r, a, b, 'request', 'request', 'review');
+  const toIdle = send(r, a, idle, 'idle'), toUnknown = send(r, a, unknown, 'unknown'), toLeft = send(r, a, left, 'left');
+  store.leave(left.id);
+  await sleep(250); r.expire(); await r.tick(); await sleep(250); r.expire(); await r.tick();
+  const notices = id => store.db.prepare('SELECT reason FROM notices WHERE message_id=?').all(id).map(n => n.reason);
+  for (const id of [note.id, request.id]) {
+    assert.equal(store.message(id).state, 'queued', 'busy target: still waiting after two deadlines');
+    assert.deepEqual(notices(id), []);
+  }
+  assert.equal(store.message(request.id).request_state, 'open');
+  assert.equal(delivered.length, 0);
+  assert.equal(store.message(toIdle.id).state, 'failed'); assert.equal(store.message(toIdle.id).reason, 'expired');
+  assert.equal(store.message(toUnknown.id).state, 'failed'); assert.equal(store.message(toUnknown.id).reason, 'expired');
+  assert.equal(store.message(toLeft.id).state, 'failed', 'a target that left is never waited for');
+  busy = false; store.activity(b.id, 'idle');
+  const before = Date.now(); await r.tick(); await r.tick();
+  assert.deepEqual(delivered.sort(), [note.id, request.id].sort());
+  assert.equal(store.message(note.id).state, 'delivered');
+  const delivery = store.message(request.id);
+  assert.equal(delivery.state, 'delivered'); assert.equal(delivery.request_state, 'open');
+  assert.ok(delivery.expires_at >= before + 200, 'answer deadline restarts at delivery');
+  const answer = r.reply(b.id, 'answer', request.id, 'done');
+  assert.equal(store.message(answer.id).in_reply_to, request.id);
+  assert.equal(store.message(request.id).request_state, 'answered');
 });

@@ -148,9 +148,9 @@ export class Store {
       m.reason, m.turn_id, m.request_state, m.resent_from ?? null
     );
   }
-  patch(id: string, changes: Partial<Pick<Message, 'state' | 'reason' | 'turn_id' | 'request_state'>>) {
+  patch(id: string, changes: Partial<Pick<Message, 'state' | 'reason' | 'turn_id' | 'request_state' | 'expires_at'>>) {
     const entries = Object.entries(changes);
-    for (const [key] of entries) if (!['state', 'reason', 'turn_id', 'request_state'].includes(key)) throw new Error('invalid message patch');
+    for (const [key] of entries) if (!['state', 'reason', 'turn_id', 'request_state', 'expires_at'].includes(key)) throw new Error('invalid message patch');
     if (entries.length) this.db.prepare(`UPDATE messages SET ${entries.map(([key]) => `${key}=?`).join(',')} WHERE id=?`)
       .run(...entries.map(([, value]) => value ?? null), id);
   }

@@ -17,7 +17,7 @@ import { ownerRead, Subscriptions } from './owner.js';
 import { APIError } from './errors.js';
 
 export type Configuration = {
-  codex?: false | { backend?: string };
+  codex?: false | { backend?: string; steer?: boolean };
   peers?: false | { registry?: string; socketDir?: string };
   grok?: false | Omit<GrokOptions, 'mcpScript' | 'toolSocket'>;
 };
@@ -108,6 +108,7 @@ export async function startDaemon() {
     if (config.codex !== false) {
       codex = new Codex(store, router, join(dir, 'codex.sock'), config.codex?.backend ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock'),
         undefined, admittedFile(dir));
+      codex.steering = config.codex?.steer === true;
       await codex.start(); await lock.socket(join(dir, 'codex.sock')); router.adapters.set('codex', codex);
     }
     if (config.grok !== false) {
