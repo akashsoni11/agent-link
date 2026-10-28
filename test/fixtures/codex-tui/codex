@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Fake Codex TUI for spawn tests: speaks just enough of the app-server protocol through agent-link's proxy.
-// FAKE_CODEX_MODE: ok (default) | trust | update | nojoin | silent | crash. FAKE_CODEX_VERSION sets the reported CLI version.
+// FAKE_CODEX_MODE: ok (default) | trust | trust-folder | update | nojoin | silent | crash. FAKE_CODEX_VERSION sets the reported CLI version.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
@@ -14,6 +14,8 @@ const stay = () => setInterval(() => {}, 1 << 30);
 process.on('SIGTERM', () => process.exit(0));
 if (mode === 'crash') { console.log('fake codex: crashing'); process.exit(3); }
 if (mode === 'trust') { console.log(`> You are in ${cwd}\n\n  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk.\n\n› 1. Yes, continue\n  2. No, quit`); stay(); }
+// The layout real Codex 0.164 shows (scripts/live-spawn.mjs evidence): the folder on its own line.
+else if (mode === 'trust-folder') { console.log(`\n  Folder access\n  ${cwd}${' '.repeat(40)}\n\n  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.\n\n› 1. Yes, trust this folder\n  2. No, exit`); stay(); }
 else if (mode === 'update') { console.log('✨ Update available! 0.164.0 -> 0.165.0\n\n› 1. Update now (runs `npm install -g @openai/codex`)\n  2. Skip'); stay(); }
 else if (mode === 'nojoin') { console.log('fake codex: starting, never joining'); stay(); }
 else {

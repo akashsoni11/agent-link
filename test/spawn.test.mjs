@@ -13,6 +13,7 @@ import { resolve, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startDaemon } from '../dist/daemon.js';
 import { call } from '../dist/ipc.js';
+import { trustPath } from '../dist/spawn.js';
 
 const fixtures = resolve('test/fixtures/codex-tui');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -156,6 +157,18 @@ for (const [mode, state] of [['trust', 'trust_prompt'], ['update', 'update_menu'
   });
 }
 
+test('spawn fail: trust prompt names the exact folder, spaces included', async t => {
+  assert.equal(trustPath('> You are in /project/with spaces/work\n\n  Do you trust the contents of this directory?', '/project/with spaces/work'), '/project/with spaces/work');
+  assert.equal(trustPath('  Folder access\n  /a/b c/d   \n\n  Trust this folder?', '/elsewhere'), '/a/b c/d', 'the folder Codex shows, not the requested cwd');
+  const h = await harness(t);
+  const spaced = join(h.dir, 'with spaces', 'work tree'); await mkdir(spaced, { recursive: true });
+  for (const mode of ['trust', 'trust-folder']) {
+    const r = await h.cli(['spawn', 'codex', '--name', `sp-${mode}`, '--cwd', spaced, '--timeout', '4s', '--env', `FAKE_CODEX_MODE=${mode}`, '--json']);
+    assert.equal(r.json.state, 'trust_prompt', r.stdout); assert.equal(r.json.path, spaced, mode);
+  }
+  assert.deepEqual(sessions(h), []);
+});
+
 test('spawn fail: version_refused when the app-server refuses the TUI version', async t => {
   const h = await harness(t);
   const r = await h.cli(['spawn', 'codex', '--name', 'old', '--cwd', h.work, '--timeout', '8s', '--env', 'FAKE_CODEX_VERSION=0.159.2', '--json']);
@@ -221,6 +234,24 @@ test('kill: interrupts the turn, stops listed and thread-marked commands, TUI an
   assert.equal((await h.owner('workers', { name: 'k1', all: true }))[0].state, 'killed');
 });
 
+test('kill: a reused name targets the live worker, not an ended record', async t => {
+  const h = await harness(t);
+  const first = (await h.cli(['spawn', 'codex', '--name', 'again', '--cwd', h.work, '--json'])).json;
+  assert.equal((await h.cli(['kill', 'again', '--json'])).code, 0);
+  const second = (await h.cli(['spawn', 'codex', '--name', 'again', '--cwd', h.work, '--json'])).json;
+  assert.equal(second.state, 'ready'); assert.notEqual(second.thread_id, first.thread_id);
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  h.daemon.router.send(sender.id, 'hold', { to: 'again', kind: 'request', body: 'HOLD' });
+  await until(() => h.daemon.store.endpoint(second.endpoint_id).activity === 'busy', 'second worker busy');
+  const queued = h.daemon.router.send(sender.id, 'later', { to: 'again', kind: 'notification', body: 'queued' });
+  const k = (await h.cli(['kill', 'again', '--json'])).json;
+  assert.equal(k.worker.id, (await h.owner('workers', { name: 'again' }))[0].id);
+  assert.equal(k.worker.thread_id, second.thread_id); assert.equal(k.worker.state, 'killed');
+  assert.ok(h.app.calls.some(c => c.method === 'turn/interrupt' && c.params.threadId === second.thread_id));
+  assert.equal(alive(second.pid), false); assert.equal(h.daemon.store.message(queued.id).state, 'failed');
+  assert.equal((await h.owner('workers', { all: true })).filter(w => w.state === 'killed').length, 2);
+});
+
 test('worker events: waiting on human, turn without answer, suspect hang and exit reach the spawner; escalations and status', async t => {
   const h = await harness(t);
   const orch = h.daemon.store.join({ native: 'claude-orch', harness: 'claude', name: 'orch', cwd: h.work, binding: 'b', seen: Date.now(), pid: process.pid });
@@ -232,7 +263,11 @@ test('worker events: waiting on human, turn without answer, suspect hang and exi
   h.app.emit(w.thread_id, 'turn/started', { turn: { id: 'quiet-turn' } });
   h.app.emit(w.thread_id, 'item/completed', { turnId: 'quiet-turn', item: { type: 'agentMessage', text: 'Should I also update the docs?', phase: 'final_answer' } });
   h.app.emit(w.thread_id, 'turn/completed', { turn: { id: 'quiet-turn', status: 'completed' } });
-  await until(() => kinds().includes('worker_turn_completed_without_answer'), 'turn-without-answer event');
+  await sleep(800); // a second quiet turn ends inside the first one's grace period: both are reported
+  h.app.emit(w.thread_id, 'turn/started', { turn: { id: 'quiet-turn-2' } });
+  h.app.emit(w.thread_id, 'turn/completed', { turn: { id: 'quiet-turn-2', status: 'completed' } });
+  await until(() => kinds().filter(k => k === 'worker_turn_completed_without_answer').length === 2, 'two turn-without-answer events');
+  assert.ok(events().some(b => b.includes('quiet-turn ')) && events().some(b => b.includes('quiet-turn-2')));
   assert.match(events().find(b => b.includes('without_answer')), /Should I also update the docs\?/);
   // Busy with an approval request pending, then silent past the hang threshold.
   h.app.emit(w.thread_id, 'turn/started', { turn: { id: 'long-turn' } });
@@ -253,6 +288,6 @@ test('worker events: waiting on human, turn without answer, suspect hang and exi
   await until(() => kinds().includes('worker_exited'), 'exit event');
   assert.equal((await h.owner('workers', { name: 'e1', all: true }))[0].state, 'exited');
   const counts = kinds().reduce((n, k) => ({ ...n, [k]: (n[k] ?? 0) + 1 }), {});
-  assert.deepEqual(counts, { worker_turn_completed_without_answer: 1, worker_waiting_on_human: 1, worker_suspect_hang: 1, worker_exited: 1 }, 'one event each');
+  assert.deepEqual(counts, { worker_turn_completed_without_answer: 2, worker_waiting_on_human: 1, worker_suspect_hang: 1, worker_exited: 1 }, 'one event each');
   assert.ok(events().every(b => !b.includes('\n')), 'one line each');
 });

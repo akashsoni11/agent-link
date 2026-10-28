@@ -13,9 +13,12 @@ import { readAdmitted, codexAdmitted, admittedRange, type Admission } from './ad
 
 type Pending = { resolve: (r: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 /** What the proxy has seen of one native thread's turns, kept across tunnel reconnects for worker status. */
+export type Completion = { id: string; status: string; answer: string; started: number | null; at: number };
 export type Track = {
   active?: string; started?: number; busy_since?: number; last_event: number; answer: string;
-  completed?: { id: string; status: string; answer: string; started: number | null; at: number };
+  completed?: Completion;
+  /** Recent completions, oldest first, so turns that end close together each get their own worker event. */
+  completions: Completion[];
   /** Native server requests (approvals, user input) the TUI has not answered yet. */
   waiting: Map<string, { method: string; since: number }>;
 };
@@ -103,7 +106,7 @@ export class Codex implements Adapter {
   readonly tracks = new Map<string, Track>();
   track(native: string): Track {
     let track = this.tracks.get(native);
-    if (!track) this.tracks.set(native, track = { last_event: Date.now(), answer: '', waiting: new Map() });
+    if (!track) this.tracks.set(native, track = { last_event: Date.now(), answer: '', waiting: new Map(), completions: [] });
     return track;
   }
   tunnel(native: string) { return [...this.tunnels].find(t => t.alive && t.current === native); }
@@ -233,7 +236,10 @@ export class Codex implements Adapter {
       (!p.turnId || !track.active || p.turnId === track.active)) track.answer = p.item.text ?? '';
     if (event.method === 'turn/completed') {
       const id = p.turn?.id ?? p.turnId ?? track.active;
-      if (id) track.completed = { id, status: p.turn?.status ?? 'unknown', answer: track.answer, started: track.active === id ? track.started ?? null : null, at: now };
+      if (id) {
+        track.completed = { id, status: p.turn?.status ?? 'unknown', answer: track.answer, started: track.active === id ? track.started ?? null : null, at: now };
+        track.completions = [...track.completions, track.completed].slice(-20);
+      }
       track.active = undefined; track.started = undefined; track.busy_since = undefined; track.answer = ''; track.waiting.clear();
     }
     if (event.method === 'thread/status/changed') {

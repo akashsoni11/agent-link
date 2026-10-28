@@ -218,6 +218,8 @@ export class Workers {
     };
   }
   list(r: any = {}) {
+    // One name can have ended records from earlier spawns; a named lookup means the current (or latest) one.
+    if (typeof r.name === 'string') { try { return [this.view(this.worker(r.name))]; } catch { return []; } }
     return this.store.workers().filter(w => r.all === true || LIVE_WORKER.includes(w.state) || (typeof r.name === 'string' && w.name === r.name))
       .filter(w => typeof r.name !== 'string' || w.name === r.name || w.id === r.name).map(w => this.view(w));
   }
@@ -278,9 +280,9 @@ export class Workers {
       if (!track) continue;
       for (const [request, x] of track.waiting)
         this.emit(w, `wait:${request}`, 'worker_waiting_on_human', `waiting on a human answer in its TUI: ${x.method}${attach}.`);
-      const done = track.completed;
       // A grace period lets the router forward a delivered request's automatic answer first.
-      if (done && done.id !== w.kickoff_turn && now - done.at > 2000 && w.orchestrator) {
+      for (const done of track.completions) {
+        if (done.id === w.kickoff_turn || now - done.at <= 2000 || !w.orchestrator || this.sent.get(w.id)?.has(`turn:${done.id}`)) continue;
         const told = this.store.messages().some(m => m.from_id === w.endpoint_id && m.to_id === w.orchestrator && m.created >= (done.started ?? 0));
         if (told) this.mark(w, `turn:${done.id}`);
         else this.emit(w, `turn:${done.id}`, 'worker_turn_completed_without_answer',

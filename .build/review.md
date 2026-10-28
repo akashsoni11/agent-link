@@ -1,18 +1,21 @@
 ## Blocking
-- [broken-example #1] src/router.ts:226 — A busy-held request can arrive already marked `unanswered`: if submission crosses its deadline, `expire()` closes it while in flight; delivery refreshes the deadline without reopening it. An in-memory Router reproduction produced `delivered`, `unanswered`, a fresh deadline, and an explicit reply that did not close the request.
-- [broken-example #2] src/codex.ts:262 — Steering marks the owned turn unclean only after acknowledgement, and skips completed turns. Completion before that response can therefore auto-forward the final answer. Reproduced through the real WebSocket proxy with a delayed fake-upstream acknowledgement: the steered message became `delivered`, while the original request became `answered` with “mixed output” automatically forwarded.
+
+- [broken-example #4] src/spawn.ts:253 — After a worker name is reused, `kill w1` selects the oldest record and targets its old thread. In-memory reproduction selected `old-thread`, leaving the current worker `ready` and its queued message `queued`.
+- [broken-example #5] src/workers.ts:281 — Completion events disappear when another turn completes during the two-second grace period; `src/codex.ts:236` overwrites the previous completion. Reproduction with two unanswered turns completing 800 ms apart emitted only the second turn’s notification, below the rate limit.
+- [broken-example #2] src/spawn.ts:108 — Trust-prompt paths containing spaces are truncated. Running the actual parser against `You are in /project/with spaces/work` returned `/project/with`, violating the exact-path requirement.
 
 ## Limitations
-- The live TUI check was assessed from saved evidence, without rerunning it.
-- Schema comparison used saved surfaces; installed-binary hidden-subcommand checks were skipped.
+
+- Full integration and live Codex checks were assessed from saved evidence, without rerunning them.
 
 ## Checked
-- Brief history and complete diff since `d598bfc`; success examples remain unchanged.
-- Router, store, proxy, daemon configuration, comparison script, and added tests.
-- `npm test`: all 39 tests passed.
-- TypeScript `--noEmit`: passed; relevant compiled files match source.
-- Codex 0.164.0 → 0.165.0 saved-surface comparison: passed.
-- Saved live steering evidence and TUI captures.
-- Deadline-crossing and steer-response-order reproductions; temporary proxy fixtures cleaned up.
+
+- Complete diff since `ae4425b0451a0f9c931d6c5b7dff145077e07d43`; BRIEF.md is byte-for-byte unchanged.
+- Spawn, kill, worker events, scope validation, naming, stubs, routing, and added checks.
+- TypeScript `--noEmit` and `git diff --check`: passed.
+- Relevant compiled modules match their sources.
+- Read-only, in-memory reproductions of all three findings.
+- Saved live evidence: READY, PONG, stopped tick loop, and trust-prompt cleanup.
+- Working tree remains clean.
 
 VERDICT: BLOCK

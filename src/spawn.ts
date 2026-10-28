@@ -104,9 +104,15 @@ function tmuxCommand(socket?: string | null) {
 }
 const TRUST = /trust (?:this|the contents of this) (?:folder|directory)|folder access|allow codex to work in this folder/i;
 const UPDATE = /update available|new version of codex|run .*to update/i;
-function trustPath(text: string, cwd: string) {
-  const named = /(?:running Codex in|You are in|working in|folder|directory)[:\s]+((?:\/|~\/)[^\s'"`]+)/i.exec(text)?.[1];
-  return (named ?? text.match(/(?:^|\s)(\/[^\s'"`]+)/g)?.map(s => s.trim()).find(p => cwd.startsWith(p) || p.startsWith(cwd)) ?? cwd).replace(/[.,:;)]+$/, '');
+/** The folder Codex's trust screen names: a whole line that is a path, or the rest of a "You are in <path>" line (spaces kept). */
+export function trustPath(text: string, cwd: string) {
+  const paths: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim().replace(/^[>›»]\s*/, '');
+    const named = /^(?:You are (?:in|running Codex in)|Working in|Folder:)\s+(\/.*)$/i.exec(line)?.[1] ?? (line.startsWith('/') ? line : undefined);
+    if (named) paths.push(named.trim().replace(/[.,:;]+$/, ''));
+  }
+  return paths.find(p => p === cwd) ?? paths.find(p => cwd.startsWith(`${p}/`) || p.startsWith(`${cwd}/`)) ?? paths[0] ?? cwd;
 }
 
 /** Stop a worker everywhere it can still run: its turn and terminals (via the daemon), its command trees, TUI and pane. */
