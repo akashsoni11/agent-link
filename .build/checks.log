@@ -282,3 +282,21 @@
 2026-10-28T06:19:31Z	ex5	0	25	node scripts/live-steer.mjs	2dec6231b110
 2026-10-28T06:19:57Z	typecheck	0	2	npx tsc --noEmit -p .	143ab8c7de33
 2026-10-28T06:19:59Z	ex6	0	13	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	143ab8c7de33
+2026-10-28T06:24:22Z	review-fixes-before	1	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=steer\|busy\ wait test/codex-proxy.test.mjs test/router.test.mjs	ceff32fb375e
+2026-10-28T06:24:25Z	ex1	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node\ --test\ --test-name-pattern=busy\\\ wait\ test/router.test.mjs	c93dbacd10e8
+2026-10-28T06:24:26Z	ex2	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node\ --test\ --test-name-pattern=steer\ test/codex-proxy.test.mjs	c93dbacd10e8
+2026-10-28T06:24:26Z	ex3	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node\ --test\ --test-name-pattern=steer\ test/codex-proxy.test.mjs	c93dbacd10e8
+2026-10-28T06:24:37Z	build	0	4	npm run build	c93dbacd10e8
+2026-10-28T06:24:41Z	ex1	127	0	env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	c93dbacd10e8
+2026-10-28T06:24:41Z	ex2	127	0	env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=steer test/codex-proxy.test.mjs	c93dbacd10e8
+2026-10-28T06:24:41Z	ex3	127	0	env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=steer test/codex-proxy.test.mjs	c93dbacd10e8
+2026-10-28T06:24:41Z	ex4	127	0	env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/daemon-steer.test.mjs	c93dbacd10e8
+2026-10-28T06:24:41Z	typecheck	0	2	npx tsc --noEmit -p .	c93dbacd10e8
+2026-10-28T06:24:44Z	ex6	127	1	env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	c93dbacd10e8
+2026-10-28T06:24:58Z	ex1	0	1	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=busy\ wait test/router.test.mjs	c93dbacd10e8
+2026-10-28T06:24:59Z	ex2	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=steer test/codex-proxy.test.mjs	c93dbacd10e8
+2026-10-28T06:25:00Z	ex3	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=steer test/codex-proxy.test.mjs	c93dbacd10e8
+2026-10-28T06:25:00Z	ex4	0	2	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/daemon-steer.test.mjs	c93dbacd10e8
+2026-10-28T06:25:02Z	ex6	0	13	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	c93dbacd10e8
+2026-10-28T06:25:15Z	ex6-compare	0	1	bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0	c93dbacd10e8
+2026-10-28T06:25:24Z	ex5	0	17	node scripts/live-steer.mjs	c93dbacd10e8

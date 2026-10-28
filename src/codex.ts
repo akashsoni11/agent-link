@@ -256,10 +256,11 @@ export class Codex implements Adapter {
     if (!t) return { state: 'gone', reason: 'no TUI is attached through the agent-link native proxy' };
     const turn = t.active;
     if (!turn) return { state: 'busy' };
+    // Before sending: the turn may complete before Codex acknowledges the steer. Once it may carry peer input,
+    // its final answer is no longer one request's answer (kept unclean even if the steer is then refused).
+    if (t.owned && (!t.owned.turn || t.owned.turn === turn)) t.owned.clean = false;
     try {
       const result = await t.call('turn/steer', { threadId: endpoint.native, expectedTurnId: turn, input: [{ type: 'text', text }] });
-      // The turn now carries peer input, so its final answer is no longer one request's answer.
-      if (t.owned && !t.owned.complete) t.owned.clean = false;
       return { state: 'delivered', turn: result?.turnId ?? turn };
     } catch (error) {
       // Refused (turn ended, review/compact turn, ...): nothing was added; wait for idle and turn/start.

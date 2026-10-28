@@ -165,3 +165,17 @@ test('busy wait: a joined busy target keeps queued messages past their deadline;
   assert.equal(store.message(answer.id).in_reply_to, request.id);
   assert.equal(store.message(request.id).request_state, 'answered');
 });
+
+test('busy wait: a request whose deadline passes during native submission stays open for its answer', async t => {
+  const f = setup(t, { pair: 20, window: 600000, hop: 6, ttl: 100 }); const { router: r, store, a, b } = f;
+  r.adapters.set('codex', { async deliver() { await sleep(200); return { state: 'delivered', turn: 'slow-turn' }; } });
+  const request = send(r, a, b, 'slow', 'request');
+  const tick = r.tick();
+  await sleep(150); r.expire();
+  assert.equal(store.message(request.id).request_state, 'open', 'not closed while in flight');
+  await tick;
+  const m = store.message(request.id);
+  assert.equal(m.state, 'delivered'); assert.equal(m.request_state, 'open'); assert.ok(m.expires_at > Date.now());
+  r.reply(b.id, 'slow-answer', request.id, 'done');
+  assert.equal(store.message(request.id).request_state, 'answered');
+});

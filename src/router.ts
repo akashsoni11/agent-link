@@ -156,11 +156,15 @@ export class Router {
         this.store.patch(m.id, { state: 'failed', reason: 'expired' });
         this.store.notice(m, 'expired before delivery');
       }
-      if (m.request_state === 'open') {
+      // A request in native submission has not reached the receiver; its answer deadline starts on delivery.
+      if (m.request_state === 'open' && !this.inFlight(m.id)) {
         this.store.patch(m.id, { request_state: 'unanswered' });
         this.store.notice(m, 'request expired unanswered');
       }
     }
+  }
+  private inFlight(id: string) {
+    return !!this.store.db.prepare("SELECT id FROM attempts WHERE message_id=? AND outcome='pending'").get(id);
   }
   private busyWait(m: Message) {
     try {
@@ -223,8 +227,9 @@ export class Router {
           this.store.transaction(() => {
             this.store.endAttempt(attempt!, result.state, result.state === 'delivered' ? result.turn ?? null : null);
             // A request's answer deadline starts when it reaches the receiver, not when it was queued.
+            const current = this.store.message(m.id);
             if (result.state === 'delivered') this.store.patch(m.id, { state: 'delivered', reason: null, turn_id: result.turn ?? null,
-              ...(m.request_state === 'open' ? { expires_at: Math.max(m.expires_at, Date.now() + this.limits.ttl) } : {}) });
+              ...(current.request_state === 'open' ? { expires_at: Math.max(current.expires_at, Date.now() + this.limits.ttl) } : {}) });
             else if (result.state === 'busy') this.store.patch(m.id, { state: 'queued', reason: 'native busy; waiting for idle' });
             else {
               this.store.patch(m.id, { state: result.state === 'unknown' ? 'unknown' : 'failed', reason: result.reason ?? result.state });
