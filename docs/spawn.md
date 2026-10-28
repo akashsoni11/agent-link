@@ -41,8 +41,9 @@ The steps, in order:
    - `notify` is never set: `-c notify=…` would replace the owner's own notify hook.
 4. **Bind**: wait for a joined Codex endpoint whose `pid` is the pane's process or one of its
    descendants. Never bind by timing, cwd or name. The endpoint is then renamed to `<name>` (pinned).
-5. **Ready**: wait for the kickoff turn to complete with an answer containing `READY <name>`. The
-   first `idle` doesn't count: Codex reports idle while its MCP servers are still loading.
+5. **Ready**: wait for the thread's first completed turn (the kickoff) to answer exactly
+   `READY <name>` (a trailing `.` is allowed). The first `idle` doesn't count: Codex reports idle
+   while its MCP servers are still loading. A later turn saying READY doesn't count either.
 
 On success it prints one JSON object and exits 0:
 `{state:"ready", name, endpoint_id, thread_id, pid, tmux_session, tmux_socket, pane_id, cwd, worktree,
@@ -51,8 +52,17 @@ branch, scope:{path, sha256}, kickoff_turn_id, joined_ms, ready_ms, codex_bin, o
 ### Named failures
 
 These exit 1 and print `{state, name, reason, pane_tail, cleanup}`. Everything the spawn started
-(the turn and commands via the app-server, the TUI process tree, the tmux session) is stopped first,
-and the worker record becomes `failed`.
+(the turn and commands via the app-server, the TUI process tree, the tmux session) is stopped first
+by the daemon's kill, and the worker record becomes `failed`. If the daemon can't be reached, the
+CLI still stops the pane it created (the TUI is its descendant) and its session, and
+`cleanup.error` says so.
+
+**Abandoned spawns.** The reservation records the spawn CLI's pid and process start time as its
+lease. If that process dies (a shell timeout, Ctrl-C, SIGKILL) while the worker is still `spawning`
+or `starting`, the daemon notices within about 2 s. It kills the worker the same way and marks it
+`failed` with reason `spawn_abandoned: …`, which frees the name and the slot. Re-running the same
+`--request-id` returns that failed state; use a new request id to try again. A concurrent call with
+the same request id waits for the first one and prints the same result.
 
 | state | meaning |
 |---|---|
@@ -61,7 +71,8 @@ and the worker record becomes `failed`.
 | `version_refused` | The proxy refused the TUI as `UNTESTED_VERSION` (the `candidates` row for this pane's pid). |
 | `join_timeout` | No endpoint from this pane joined within `--timeout`. |
 | `ready_timeout` | Joined, but no `READY <name>` answer within `--timeout`; `last_turn` shows what it said. |
-| `launch_failed` | tmux, `git worktree`, `codex app-server daemon start` failed, or Codex exited. |
+| `kickoff_not_acknowledged` | The kickoff turn ended without answering exactly `READY <name>`; `kickoff` shows what it said. |
+| `launch_failed` | tmux is missing (refused before anything is reserved), or `git worktree`, `codex app-server daemon start` or `tmux new-session` failed, or Codex exited. |
 | `name_taken`, `max_workers`, `scope_refused` | Refused before anything was launched. |
 
 ## Owner scope files
@@ -74,6 +85,9 @@ claim more. So the caller never writes it:
   of `<scopes>/<name>.md`. `<scopes>` is `scopes` in the **daemon's** `config.json`, default
   `~/.config/agent-link/scopes`. The daemon reads and hashes the file, so the caller's environment
   can't redirect it.
+- The daemon checks and reads the file through one `O_NOFOLLOW` descriptor. The 16 KiB limit
+  applies to the bytes actually read, so swapping or growing the file between check and read
+  doesn't get past it.
 - Only a bare name is accepted. Refused (`scope_refused`): inline text, paths, `..`, symlinks,
   files or directories not owned by you or writable by group or others, files over 16 KiB, and
   missing files.
@@ -87,7 +101,8 @@ claim more. So the caller never writes it:
   across rejoins and Codex's own thread titles. Before this, a daemon restart renamed `codex-ce132886`
   to its auto-title "Reply with READY". Claude's stub follows a rename, so addresses keep working.
 - **`workers --json`** (add `--all` for ended ones, `--name` for one): `name, state, endpoint_id,
-  thread_id, pid, pid_alive, pane_alive, activity, busy_since, last_turn_completed_at, last_turn,
+  thread_id, pid, pid_alive, pane_alive` (the worker's own pane exists and its process hasn't exited;
+  the session may outlive it), `activity, kickoff, busy_since, last_turn_completed_at, last_turn,
   pending_messages, waiting_on_human{waiting, what[]}, scope, cwd, worktree, branch, tmux_session,
   pane_id, orchestrator`. `activity` is agent-link's own: Claude's ListAgents shows Codex workers as
   idle while they are busy, and `notify_when_idle` doesn't work on Codex stubs.
@@ -97,9 +112,11 @@ claim more. So the caller never writes it:
   - `worker_waiting_on_human`: an approval or user-input request is open in the TUI, with the
     `tmux attach` command.
   - `worker_turn_completed_without_answer`: a turn ended without a message to the orchestrator,
-    for example a question.
+    for example a question. Only messages sent during that turn count, up to the next turn's start.
   - `worker_suspect_hang`: busy with no native events for `--hang-minutes`.
-  - `worker_exited`: the TUI died outside `kill`.
+  - `worker_exited`: the TUI died outside `kill`, or its tmux pane is gone (checked every ~2 s,
+    even while the TUI process survives). `worker_waiting_on_human` is also pushed for a worker
+    that is still starting, whose kickoff waits on an approval.
 
   Each fires once per request or turn. At most 6 a minute go to each orchestrator; the rest collapse
   into one "run `agent-link workers`" line. `ready` is not pushed, because spawn already returns it.
@@ -112,12 +129,16 @@ claim more. So the caller never writes it:
 ## kill
 
 `kill <name> [--remove-worktree] --json`. Killing tmux alone doesn't stop the work: with `--remote`,
-tool commands run inside the shared app-server (probe D). The order is:
+tool commands run inside the shared app-server (probe D). The **daemon** runs the whole kill, using
+the absolute tmux binary and server socket recorded at spawn. A CLI that dies or times out can't
+leave it half-done, and a second kill of the same worker joins the first. The order is:
 
-1. Drop queued messages to the worker (`failed`, "worker killed by owner", with a notice to each sender).
+1. Fence the endpoint in the router, so nothing new is submitted (including a delivery whose
+   idle-probe is already in flight), and wait for any in-flight submission. Then drop queued messages
+   (`failed`, "worker killed by owner", with a notice to each sender).
 2. Interrupt the running turn (`turn/interrupt {threadId, turnId}`) and terminate each
-   `thread/backgroundTerminals` entry, through the worker's own TUI connection, or through a
-   direct app-server connection if the TUI is already gone.
+   `thread/backgroundTerminals` entry. This goes through the worker's own TUI connection, or a direct
+   app-server connection if the TUI is gone or drops mid-way.
 3. Stop leftover command process trees: listed `osPid`s, plus processes that show
    `CODEX_THREAD_ID=<thread>` in `ps -E`. macOS hides the environment of platform binaries such
    as `/bin/sh`, so this catch is partial; steps 2 and 3 together stopped the live check's shell loop.
@@ -127,7 +148,10 @@ tool commands run inside the shared app-server (probe D). The order is:
 6. Worktree: kept by default. `--remove-worktree` removes it only if `git status` is clean.
 
 It prints what it confirmed: `interrupted`, `terminals`, `commands_stopped`, `commands_alive`,
-`tui`, `pane.gone`, `endpoint_left`, `dropped`, `worktree`. It exits 1 if anything is still alive.
+`tui`, `pane`, `endpoint_left`, `dropped`, `worktree`, plus `unconfirmed`, one line per step it
+could not show finished. Examples: an app-server it couldn't reach (`interrupt: …`, `terminals: …`),
+a process or session still alive. With anything unconfirmed, `state` is `kill_unconfirmed` and the
+exit code is 1.
 
 ## Not included
 

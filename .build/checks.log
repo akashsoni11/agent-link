@@ -343,3 +343,15 @@
 2026-10-28T09:50:58Z	compare	0	1	bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0	506241134037
 2026-10-28T09:51:07Z	ex6	0	37	node scripts/live-spawn.mjs	506241134037
 2026-10-28T10:16:47Z	spawn-dev	0	26	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs	fa85ba0bd98b
+2026-10-28T10:19:18Z	spawn-dev	1	80	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs test/queue.test.mjs	8d56f1ef2401
+2026-10-28T10:20:48Z	spawn-dev	0	3	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=unreachable test/spawn.test.mjs	14b10f9e6d71
+2026-10-28T10:21:05Z	robust-before	1	52	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=abandon\|spawn\ robust\|in\ flight\|slow\ native\|unreachable\|pane\ loss\|during\ the\ kickoff\|next\ turn\|workers\ migration test/spawn.test.mjs test/queue.test.mjs	a2ce26d7ee8d
+2026-10-28T10:22:38Z	build	0	1	npm run build	2705dc969200
+2026-10-28T10:22:39Z	typecheck	0	1	npx tsc --noEmit -p .	2705dc969200
+2026-10-28T10:22:40Z	ex1	0	7	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=abandon test/spawn.test.mjs	2705dc969200
+2026-10-28T10:22:47Z	ex2	0	10	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=spawn\ robust test/spawn.test.mjs	2705dc969200
+2026-10-28T10:22:57Z	ex3	0	22	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=kill test/spawn.test.mjs	2705dc969200
+2026-10-28T10:23:19Z	ex4	0	28	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=worker\ events test/spawn.test.mjs	2705dc969200
+2026-10-28T10:23:47Z	ex5-migration	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=workers\ migration test/queue.test.mjs	2705dc969200
+2026-10-28T10:23:47Z	tests	0	81	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	2705dc969200
+2026-10-28T10:25:17Z	ex5	0	109	bash -c env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ node\ --test\ --test-name-pattern=\'workers\ migration\'\ test/queue.test.mjs\ \&\&\ env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ npm\ test\ \&\&\ node\ scripts/live-spawn.mjs	2705dc969200

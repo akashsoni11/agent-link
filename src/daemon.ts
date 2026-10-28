@@ -156,7 +156,7 @@ export async function startDaemon() {
     await new Promise<void>(resolve => server.close(() => resolve()));
     store?.close(); await removeOwnedSocket(toolSocket(), inode); await lock.release();
   }
-  return { store, router, close };
+  return { store, router, workers, close };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   startDaemon().then(daemon => {

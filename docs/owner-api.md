@@ -99,11 +99,10 @@ signals stay on the CLI side; the daemon keeps the records, the app-server side 
 |---|---|
 | `{"method":"workers","all":false,"name":"w1"}` | Worker views (live ones unless `all`). |
 | `{"method":"escalations"}` | Open approval/user-input requests across live workers, with `waiting_ms` and `attach`. |
-| `{"method":"worker.reserve","name","cwd","scope","request_id","orchestrator"\|"ancestors","hang_minutes","worktree","codex_bin"}` | `{existing, worker, kickoff}`. Errors: `NAME_TAKEN`, `MAX_WORKERS`, `SCOPE_INVALID`, `SCOPE_NOT_FOUND`, `SCOPE_UNSAFE`. |
+| `{"method":"worker.reserve","name","cwd","scope","request_id","orchestrator"\|"ancestors","hang_minutes","worktree","codex_bin","tmux_bin","spawner_pid"}` | `{existing, worker, kickoff}`. Errors: `NAME_TAKEN`, `MAX_WORKERS`, `SCOPE_INVALID`, `SCOPE_NOT_FOUND`, `SCOPE_UNSAFE`. |
 | `{"method":"worker.bind","id","endpoint_id"}` | Pins the worker's name on that joined Codex endpoint. |
-| `{"method":"worker.update","id",...}` | tmux/pane/worktree fields, or `state:"failed"` with `reason`. |
-| `{"method":"worker.stop","id"}` | Drops queued mail, interrupts the turn, terminates background terminals: `{worker, dropped, interrupted, terminals, via}`. |
-| `{"method":"worker.killed","id","state","reason"}` | Ends the record (`killed` or `failed`) and the endpoint. |
+| `{"method":"worker.update","id",...}` | tmux/pane/worktree fields. |
+| `{"method":"worker.kill","id","state":"killed"\|"failed","reason"}` | The whole kill, run by the daemon (fence, drop, native interrupt and terminals, process trees, tmux session, endpoint). Returns the report with `unconfirmed[]`. Allow it a long client timeout. |
 
 `status` also reports `codex_backend` and `managed_backend`.
 

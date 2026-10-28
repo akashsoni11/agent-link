@@ -26,6 +26,8 @@ async function until(predicate, description, timeout = 10_000) {
 function appServer() {
   const server = createServer(); const wss = new WebSocketServer({ server });
   const calls = [], threads = new Map(), sockets = new Map(); let serial = 0;
+  // Test knobs: delays for thread/read and turn/interrupt, and what a kickoff turn does instead of answering READY.
+  const knobs = { readDelay: 0, interruptDelay: 0, kickoff: undefined };
   const emit = (thread, method, params, id) => sockets.get(thread)?.send(JSON.stringify({ method, params: { threadId: thread, ...params }, ...(id !== undefined ? { id } : {}) }));
   const complete = (thread, turn, status, text) => {
     if (text !== undefined) emit(thread, 'item/completed', { turnId: turn, item: { type: 'agentMessage', text, phase: 'final_answer' } });
@@ -49,7 +51,14 @@ function appServer() {
         setImmediate(() => {
           emit(thread, 'turn/started', { turn: { id: turn } });
           const ready = /answer with exactly READY (\S+)/.exec(text);
-          if (ready) setTimeout(() => complete(thread, turn, 'completed', `READY ${ready[1]}`), 100);
+          if (ready && knobs.kickoff === 'approval') emit(thread, 'item/commandExecution/requestApproval', { turnId: turn, itemId: 'k1' }, `kickoff-approval-${turn}`);
+          else if (ready && knobs.kickoff) setTimeout(() => {
+            complete(thread, turn, 'completed', knobs.kickoff);
+            // A later turn that does say READY must not stand in for the kickoff.
+            const later = `turn-${++serial}`;
+            emit(thread, 'turn/started', { turn: { id: later } }); complete(thread, later, 'completed', `READY ${ready[1]}`);
+          }, 100);
+          else if (ready) setTimeout(() => complete(thread, turn, 'completed', `READY ${ready[1]}`), 100);
           else if (text.includes('HOLD')) {
             const t = threads.get(thread);
             // One command the app-server lists as a background terminal, one only marked by CODEX_THREAD_ID.
@@ -66,10 +75,11 @@ function appServer() {
         const t = threads.get(p.threadId); const term = t?.terminals.find(x => x.processId === p.processId);
         term?.child.kill('SIGKILL'); t.terminals = t.terminals.filter(x => x !== term);
       }
-      ws.send(JSON.stringify({ id: m.id, result }));
+      const delay = m.method === 'thread/read' ? knobs.readDelay : m.method === 'turn/interrupt' ? knobs.interruptDelay : 0;
+      setTimeout(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ id: m.id, result })); }, delay);
     });
   });
-  return { server, wss, calls, threads, emit, complete };
+  return { server, wss, calls, threads, emit, complete, knobs };
 }
 
 async function harness(t, { config = {}, scopes = {} } = {}) {
@@ -89,6 +99,7 @@ async function harness(t, { config = {}, scopes = {} } = {}) {
   const tmuxSocket = join(dir, 'tmux.sock');
   const env = { ...process.env, AGENT_LINK_STATE: dir, AGENT_LINK_SOCKET: join(dir, 'tools.sock'), AGENT_LINK_TMUX: tmuxSocket,
     PATH: `${fixtures}:${process.env.PATH}`, FAKE_CODEX_LOG: log };
+  const start = (args, extra = {}) => spawn(process.execPath, ['dist/cli.js', ...args], { env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
   const cli = (args, extra = {}) => new Promise(done => execFile(process.execPath, ['dist/cli.js', ...args], { env: { ...env, ...extra }, timeout: 60_000 },
     (error, stdout, stderr) => done({ code: error ? error.code ?? 1 : 0, stdout, stderr, json: (() => { try { return JSON.parse(stdout); } catch { return undefined; } })() })));
   const tmux = (...args) => { try { return execFileSync('tmux', ['-S', tmuxSocket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; } };
@@ -97,12 +108,13 @@ async function harness(t, { config = {}, scopes = {} } = {}) {
   t.after(async () => {
     tmux('kill-server');
     for (const th of app.threads.values()) { for (const term of th.terminals) term.child.kill('SIGKILL'); th.marked?.kill('SIGKILL'); }
+    for (const pid of await codexProcesses({ launched })) try { process.kill(pid, 'SIGKILL'); } catch {}
     await daemon.close(); for (const c of app.wss.clients) c.terminate(); app.wss.close(); await new Promise(r => app.server.close(r));
     process.env.AGENT_LINK_STATE = prior.state; process.env.AGENT_LINK_SOCKET = prior.socket;
     if (prior.state === undefined) delete process.env.AGENT_LINK_STATE; if (prior.socket === undefined) delete process.env.AGENT_LINK_SOCKET;
     await rm(dir, { recursive: true, force: true });
   });
-  return { dir, work, scopeDir, app, daemon, cli, tmux, owner, launched, tmuxSocket };
+  return { dir, work, scopeDir, app, daemon, cli, start, tmux, owner, launched, tmuxSocket, env };
 }
 const sessions = h => (h.tmux('list-sessions', '-F', '#{session_name}') ?? '').split('\n').filter(Boolean);
 const codexProcesses = async h => (await h.launched()).filter(l => l.argv[0] !== 'app-server').map(l => l.pid);
@@ -290,4 +302,167 @@ test('worker events: waiting on human, turn without answer, suspect hang and exi
   const counts = kinds().reduce((n, k) => ({ ...n, [k]: (n[k] ?? 0) + 1 }), {});
   assert.deepEqual(counts, { worker_turn_completed_without_answer: 2, worker_waiting_on_human: 1, worker_suspect_hang: 1, worker_exited: 1 }, 'one event each');
   assert.ok(events().every(b => !b.includes('\n')), 'one line each');
+});
+
+const finished = async child => {
+  let out = ''; child.stdout.on('data', d => { out += d; });
+  const code = await new Promise(r => child.on('exit', (c, sig) => r(c ?? sig)));
+  return { code, json: (() => { try { return JSON.parse(out); } catch { return undefined; } })(), stdout: out };
+};
+
+test('abandon: a spawn whose CLI dies is reaped by the daemon, before and after the join', async t => {
+  const h = await harness(t);
+  for (const [mode, phase] of [['nojoin', 'spawning'], ['silent', 'starting']]) {
+    const name = `ab-${mode}`, args = ['spawn', 'codex', '--name', name, '--cwd', h.work, '--request-id', `rq-${mode}`, '--timeout', '60s', '--env', `FAKE_CODEX_MODE=${mode}`, '--json'];
+    const child = h.start(args);
+    const w = await until(async () => { const [x] = await h.owner('workers', { name }); return x?.pane_pid && x.state === phase && (phase === 'spawning' || x.pid) && x; }, `${name} reaches ${phase}`);
+    child.kill('SIGKILL');
+    const ended = await until(async () => { const [x] = await h.owner('workers', { name }); return x.state === 'failed' && x; }, `${name} reaped`, 10_000);
+    assert.match(ended.reason, /^spawn_abandoned/);
+    assert.ok(!sessions(h).includes(`al-${name}`), 'its tmux session is gone');
+    assert.equal(alive(w.pane_pid), false, 'its pane process is gone'); if (w.pid) assert.equal(alive(w.pid), false, 'its TUI is gone');
+    const replay = await h.cli(args);
+    assert.equal(replay.code, 1); assert.equal(replay.json.state, 'failed'); assert.match(replay.json.reason, /^spawn_abandoned/);
+  }
+  assert.equal((await codexProcesses(h)).length, 2, 'the replays launched nothing');
+  const fresh = await h.cli(['spawn', 'codex', '--name', 'ab-nojoin', '--cwd', h.work, '--json']);
+  assert.equal(fresh.json.state, 'ready', 'the name and the slot are free again');
+});
+
+test('spawn robust: tmux missing fails before anything is reserved', async t => {
+  const h = await harness(t);
+  const r = await h.cli(['spawn', 'codex', '--name', 'notmux', '--cwd', h.work, '--json'], { AGENT_LINK_TMUX_BIN: join(h.dir, 'no-tmux') });
+  assert.equal(r.code, 1); assert.equal(r.json.state, 'launch_failed'); assert.match(r.json.reason, /tmux/);
+  assert.deepEqual(await h.owner('workers', { all: true }), []); assert.equal((await h.launched()).length, 0);
+});
+
+test('spawn robust: the daemon goes away after the join; the CLI still stops the pane and TUI it started', async t => {
+  const h = await harness(t);
+  const child = h.start(['spawn', 'codex', '--name', 'orphan', '--cwd', h.work, '--timeout', '6s', '--env', 'FAKE_CODEX_MODE=silent', '--env', 'FAKE_CODEX_STAY=1', '--json']);
+  const done = finished(child);
+  const w = await until(async () => { const [x] = await h.owner('workers', { name: 'orphan' }); return x?.state === 'starting' && x.pid && x; }, 'joined');
+  await h.daemon.close();
+  const r = await done;
+  assert.equal(r.code, 1); assert.equal(r.json.state, 'ready_timeout', r.stdout);
+  assert.match(r.json.cleanup.error, /daemon cleanup failed/); assert.equal(r.json.cleanup.pane.gone, true);
+  assert.deepEqual(sessions(h), []); assert.equal(alive(w.pid), false);
+});
+
+test('spawn robust: concurrent spawns with one request id make one worker; with one name, one is name_taken', async t => {
+  const h = await harness(t, { scopes: { s: 'scoped' } });
+  const same = ['spawn', 'codex', '--name', 'twin', '--cwd', h.work, '--scope', 's', '--request-id', 'same', '--json'];
+  const [a, b] = await Promise.all([h.cli(same), h.cli(same)]);
+  assert.equal(a.json.state, 'ready', a.stdout); assert.equal(b.json.state, 'ready', b.stdout);
+  assert.equal(a.json.endpoint_id, b.json.endpoint_id); assert.equal((await codexProcesses(h)).length, 1);
+  const dup = id => h.cli(['spawn', 'codex', '--name', 'dup', '--cwd', h.work, '--scope', 's', '--request-id', id, '--json']);
+  const states = (await Promise.all([dup('c'), dup('d')])).map(r => r.json.state).sort();
+  assert.deepEqual(states, ['name_taken', 'ready']);
+  assert.deepEqual(sessions(h).sort(), ['al-dup', 'al-twin']);
+});
+
+test('spawn robust: a kickoff that does not answer exactly READY fails, even if a later turn says it', async t => {
+  const h = await harness(t);
+  h.app.knobs.kickoff = 'I cannot say READY kk until you approve';
+  const r = await h.cli(['spawn', 'codex', '--name', 'kk', '--cwd', h.work, '--timeout', '6s', '--json']);
+  assert.equal(r.code, 1); assert.equal(r.json.state, 'kickoff_not_acknowledged', r.stdout);
+  assert.equal(r.json.kickoff.acknowledged, false); assert.match(r.json.kickoff.answer, /cannot say/);
+  assert.deepEqual(sessions(h), []);
+  const [w] = await h.owner('workers', { name: 'kk' }); assert.equal(w.state, 'failed'); assert.equal(w.kickoff_turn_id, null);
+});
+
+test('kill: a delivery whose probe is in flight when kill starts is fenced and never submitted', async t => {
+  const h = await harness(t);
+  const w = (await h.cli(['spawn', 'codex', '--name', 'kf', '--cwd', h.work, '--json'])).json;
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  h.app.knobs.readDelay = 1500;
+  const before = h.app.calls.length;
+  const m = h.daemon.router.send(sender.id, 'probe', { to: 'kf', kind: 'notification', body: 'FENCED-BODY' });
+  await until(() => h.app.calls.slice(before).some(c => c.method === 'thread/read'), 'delivery probe in flight', 3000);
+  const r = await h.cli(['kill', 'kf', '--json']);
+  assert.equal(r.code, 0, r.stdout); await sleep(2000);
+  assert.equal(h.app.calls.some(c => c.method === 'turn/start' && JSON.stringify(c.params).includes('FENCED-BODY')), false, 'never submitted');
+  const after = h.daemon.store.message(m.id);
+  assert.equal(after.state, 'failed'); assert.equal(after.reason, 'worker killed by owner'); assert.ok(r.json.dropped.includes(m.id));
+  assert.equal(h.daemon.store.db.prepare('SELECT count(*) AS n FROM attempts WHERE message_id=?').get(m.id).n, 0);
+  assert.equal(alive(w.pid), false);
+});
+
+test('kill: a slow native interrupt (7 s) does not cut kill short', async t => {
+  const h = await harness(t);
+  const w = (await h.cli(['spawn', 'codex', '--name', 'slow', '--cwd', h.work, '--json'])).json;
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  h.daemon.router.send(sender.id, 'hold', { to: 'slow', kind: 'request', body: 'HOLD' });
+  await until(() => h.app.threads.get(w.thread_id)?.marked, 'commands running');
+  h.app.knobs.interruptDelay = 7000;
+  const started = Date.now(); const r = await h.cli(['kill', 'slow', '--json']);
+  assert.ok(Date.now() - started >= 7000);
+  assert.equal(r.code, 0, r.stdout); assert.equal(r.json.state, 'killed'); assert.deepEqual(r.json.unconfirmed, []);
+  assert.equal(r.json.pane.gone, true); assert.equal(alive(w.pid), false); assert.equal(alive(h.app.threads.get(w.thread_id).marked.pid), false);
+});
+
+test('kill: an unreachable app-server or a surviving pane process exits 1 and names the step', async t => {
+  const h = await harness(t);
+  const sender = h.daemon.store.join({ native: 'sender', harness: 'claude', name: 'sender', cwd: h.work, binding: 'b', seen: Date.now() });
+  // A surviving pane process: SIGKILL can't be resisted on demand, so the process stopper reports one survivor.
+  const w1 = (await h.cli(['spawn', 'codex', '--name', 'stub1', '--cwd', h.work, '--json'])).json;
+  const real = h.daemon.workers.procs;
+  h.daemon.workers.procs = { ...real, stopTrees: async roots => { const r = await real.stopTrees(roots); return roots.includes(w1.pid) ? { ...r, alive: [w1.pid] } : r; } };
+  const one = await h.cli(['kill', 'stub1', '--json']);
+  h.daemon.workers.procs = real;
+  assert.equal(one.code, 1); assert.equal(one.json.state, 'kill_unconfirmed');
+  assert.ok(one.json.unconfirmed.some(u => /TUI processes still alive/.test(u)), JSON.stringify(one.json.unconfirmed));
+  // The TUI is gone and the app-server takes no new connections: the turn and its listed terminal can't be shown stopped.
+  const w2 = (await h.cli(['spawn', 'codex', '--name', 'stub2', '--cwd', h.work, '--json'])).json;
+  h.daemon.router.send(sender.id, 'hold', { to: 'stub2', kind: 'request', body: 'HOLD' });
+  await until(() => h.app.threads.get(w2.thread_id)?.terminals.length, 'commands running');
+  h.app.server.close();
+  process.kill(w2.pid, 'SIGKILL');
+  await until(() => !h.daemon.store.endpoint(w2.endpoint_id).joined, 'tunnel closed');
+  const two = await h.cli(['kill', 'stub2', '--json']);
+  assert.equal(two.code, 1); assert.equal(two.json.state, 'kill_unconfirmed'); assert.equal(two.json.via, 'backend');
+  assert.ok(two.json.unconfirmed.some(u => u.startsWith('interrupt')), JSON.stringify(two.json.unconfirmed));
+  assert.ok(two.json.unconfirmed.some(u => u.startsWith('terminals')));
+});
+
+test('worker events: pane loss with a surviving TUI exits once; pane_alive follows the pane, not the session', async t => {
+  const h = await harness(t);
+  const orch = h.daemon.store.join({ native: 'claude-orch', harness: 'claude', name: 'orch', cwd: h.work, binding: 'b', seen: Date.now(), pid: process.pid });
+  const w = (await h.cli(['spawn', 'codex', '--name', 'pl', '--cwd', h.work, '--env', 'FAKE_CODEX_NOHUP=1', '--json'])).json;
+  h.tmux('new-window', '-d', '-t', '=al-pl'); h.tmux('kill-pane', '-t', w.pane_id);
+  const status = await h.cli(['workers', '--name', 'pl', '--json']);
+  assert.equal(status.json[0].pane_alive, false, 'the session survives in its other window; the pane does not');
+  assert.ok(sessions(h).includes('al-pl'));
+  const events = () => h.daemon.store.messages().filter(m => m.to_id === orch.id && m.body.includes('worker_exited pl'));
+  await until(() => events().length, 'worker_exited', 10_000);
+  const [after] = await h.owner('workers', { name: 'pl' });
+  assert.equal(after.state, 'exited'); assert.match(after.reason, /pane/); assert.equal(alive(w.pid), true, 'the TUI survived its pane');
+  await sleep(2500); assert.equal(events().length, 1);
+});
+
+test('worker events: an approval during the kickoff is pushed while the worker is still starting', async t => {
+  const h = await harness(t);
+  const orch = h.daemon.store.join({ native: 'claude-orch', harness: 'claude', name: 'orch', cwd: h.work, binding: 'b', seen: Date.now(), pid: process.pid });
+  h.app.knobs.kickoff = 'approval';
+  const done = finished(h.start(['spawn', 'codex', '--name', 'ka', '--cwd', h.work, '--timeout', '8s', '--json']));
+  await until(() => h.daemon.store.messages().some(m => m.to_id === orch.id && m.body.includes('worker_waiting_on_human ka')), 'waiting event while starting');
+  const [w] = await h.owner('workers', { name: 'ka' }); assert.equal(w.state, 'starting');
+  assert.equal((await h.owner('escalations'))[0].worker, 'ka');
+  assert.equal((await done).json.state, 'ready_timeout');
+});
+
+test('worker events: a silent turn is not excused by a message from the next turn', async t => {
+  const h = await harness(t);
+  const orch = h.daemon.store.join({ native: 'claude-orch', harness: 'claude', name: 'orch', cwd: h.work, binding: 'b', seen: Date.now(), pid: process.pid });
+  const w = (await h.cli(['spawn', 'codex', '--name', 'st', '--cwd', h.work, '--json'])).json;
+  const quiet = id => h.daemon.store.messages().filter(m => m.to_id === orch.id && m.body.includes(`worker_turn_completed_without_answer st: turn ${id} `));
+  h.app.emit(w.thread_id, 'turn/started', { turn: { id: 'turn-a' } });
+  h.app.emit(w.thread_id, 'turn/completed', { turn: { id: 'turn-a', status: 'completed' } });
+  await sleep(100);
+  h.app.emit(w.thread_id, 'turn/started', { turn: { id: 'turn-b' } });
+  await sleep(100);
+  h.daemon.router.send(w.endpoint_id, 'from-b', { to: orch.id, kind: 'notification', body: 'turn B reports in' });
+  await until(() => quiet('turn-a').length === 1, 'turn A still reported');
+  h.app.emit(w.thread_id, 'turn/completed', { turn: { id: 'turn-b', status: 'completed' } });
+  await sleep(3000);
+  assert.equal(quiet('turn-b').length, 0, 'turn B did message the orchestrator');
 });

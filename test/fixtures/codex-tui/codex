@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fake Codex TUI for spawn tests: speaks just enough of the app-server protocol through agent-link's proxy.
 // FAKE_CODEX_MODE: ok (default) | trust | trust-folder | update | nojoin | silent | crash. FAKE_CODEX_VERSION sets the reported CLI version.
+// FAKE_CODEX_STAY=1 keeps running after the proxy connection drops; FAKE_CODEX_NOHUP=1 survives its pane closing (SIGHUP).
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
@@ -12,6 +13,7 @@ const value = flag => argv[argv.indexOf(flag) + 1];
 const cwd = value('-C'), prompt = argv.includes('--') ? argv[argv.indexOf('--') + 1] : '';
 const stay = () => setInterval(() => {}, 1 << 30);
 process.on('SIGTERM', () => process.exit(0));
+if (process.env.FAKE_CODEX_NOHUP) process.on('SIGHUP', () => {});
 if (mode === 'crash') { console.log('fake codex: crashing'); process.exit(3); }
 if (mode === 'trust') { console.log(`> You are in ${cwd}\n\n  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk.\n\n› 1. Yes, continue\n  2. No, quit`); stay(); }
 // The layout real Codex 0.164 shows (scripts/live-spawn.mjs evidence): the folder on its own line.
@@ -28,7 +30,8 @@ else {
     if (m.method === 'item/completed' && m.params?.item?.type === 'agentMessage') console.log(`codex: ${m.params.item.text}`);
     if (m.method) console.log(`event ${m.method}`);
   });
-  ws.on('close', () => process.exit(0));
+  ws.on('close', () => { if (!process.env.FAKE_CODEX_STAY) process.exit(0); });
+  ws.on('error', () => {});
   ws.on('open', async () => {
     await request('initialize', { clientInfo: { name: 'fake-tui', version: process.env.FAKE_CODEX_VERSION ?? '0.164.0' } });
     const { thread } = await request('thread/start', { cwd });

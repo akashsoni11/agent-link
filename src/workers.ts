@@ -231,12 +231,12 @@ export class Workers {
         catch (error) { if (error instanceof NativeError) throw error; tunnel = undefined; }
       }
       if (!this.backend) throw new Error('no app-server backend configured');
+      report.via = 'backend';
       if (!direct) {
         direct = await RPC.websocket(this.backend);
         await direct.call('initialize', { clientInfo: { name: 'agent-link', title: null, version }, capabilities: { experimentalApi: true } }, 10_000);
         direct.notify('initialized');
       }
-      report.via = 'backend';
       return direct.call(method, params, 10_000);
     };
     try {
