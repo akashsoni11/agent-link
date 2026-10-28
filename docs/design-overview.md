@@ -294,8 +294,13 @@ it is not what enforces permissions.
 
 ## Delivery
 
-- **Only when idle.** A message for a busy Codex or Grok session waits in its queue. No steering
-  into a running turn in version 1.
+- **Only when idle, unless the owner opts in to steering.** A message for a busy Codex or Grok session
+  waits in its queue, and does not expire while its target stays joined and busy (its deadline moves
+  forward; an `unknown` or idle target keeps the 10-minute expiry). With `codex.steer` in
+  `config.json` (owner, 2026-10-28) a busy Codex thread whose running turn id is known receives the
+  message by `turn/steer` (`threadId`, `expectedTurnId`, `input` only). A steered turn's final answer
+  is never auto-forwarded, for the steered request or for the request whose turn it joined. A turn that
+  refuses the steer is not steered again; its messages wait for idle. Senders cannot request steering.
 - **The native result is the truth.** agent-linkd may think a session is idle and the human types
   first. If `turn/start` or `session/prompt` reports busy, the message goes back in the queue.
 - **Accepted means stored.** `send` returns `accepted` once the message is written to the SQLite
@@ -563,7 +568,7 @@ From the grilling session.
 | Q5 | Grok without sandbox and always-approve accepted for v1 as a named risk (R-1) |
 | Q6 | SQLite mailbox; accepted means stored; four delivery states; `unknown` never retried blindly; repeated calls deduplicated |
 | Q7 | TypeScript on Node, from `claude-protocol.ts`, with the official MCP SDK |
-| Q8 | Idle-only delivery; steering and per-session interrupt settings deferred |
+| Q8 | Idle-only delivery; steering and per-session interrupt settings deferred (2026-10-28: owner-opt-in per-daemon Codex steering added; sender-requested steering still excluded) |
 
 ## Review disposition
 

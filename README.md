@@ -217,8 +217,12 @@ joins an otherwise unjoined session. Working directory and display name are not 
 - `accepted` means **durably stored**, not read or acted on. Finish the sending turn; do not block
   waiting for a reply. Bodies are limited to 16 KiB UTF-8; ambiguous names are rejected.
 - `delivered` means native transport/submission acknowledgement, **not model action, approval or
-  successful work**. Busy Codex/Grok sessions queue until idle. Native Claude/Pi scheduling still
-  applies. No synthetic Claude `delivered`/approval-release control receipt is sent.
+  successful work**. Busy Codex/Grok sessions queue until idle. A queued message fails as expired
+  after 10 minutes, except while its target is still joined and busy: then it keeps waiting for the
+  turn to end. A request's 10-minute answer deadline starts when it is delivered. With
+  `"codex": { "steer": true }` a busy Codex thread instead receives the message inside its running
+  turn (`turn/steer`); that turn's final answer is never forwarded, so steered requests need an
+  explicit `reply`. Native Claude/Pi scheduling still applies. No synthetic Claude `delivered`/approval-release control receipt is sent.
 - Requests correlate to exact endpoint generations and request/turn ids. Explicit replies close
   only their intended request; a clean, exactly attributed Codex/Grok turn can auto-forward one
   answer. Human-contaminated output is not auto-forwarded; notifications/answers owe no answer.
@@ -247,7 +251,7 @@ Supported optional fields (omit a block for defaults; set it to `false` to disab
 
 | Block | Fields/defaults |
 |---|---|
-| `codex` | `backend`: `~/.codex/app-server-control/app-server-control.sock` |
+| `codex` | `backend`: `~/.codex/app-server-control/app-server-control.sock`; `steer`: `false` (owner opt-in: deliver into a busy thread's running turn with `turn/steer`; a thread attached mid-turn is steerable from its next turn) |
 | `peers` | `registry`: `~/.claude/sessions`; `socketDir`: private owned native socket directory (auto-selects from the platform temp `cc-socks`, `/tmp/cc-socks`, `/tmp/cc-socks-<uid>` candidates) |
 | `grok` | `binary`: `grok`; `leaderSockets`: array, default `["~/.grok/leader.sock"]`; `registry`: `~/.grok/active_sessions.json`; `node`: running Node binary; `stallMs`: 300000, `submitMs`: 15000, `interactionMs`: 10000 |
 

@@ -279,3 +279,6 @@
 2026-10-28T06:17:14Z	proxy-all	0	6	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/codex-proxy.test.mjs test/router.test.mjs test/daemon-queue.test.mjs	0dd257a5ecf5
 2026-10-28T06:17:47Z	ex4	0	2	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/daemon-steer.test.mjs	9923edf35e3b
 2026-10-28T06:18:09Z	ex6-compare	0	1	bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0	2a985285923a
+2026-10-28T06:19:31Z	ex5	0	25	node scripts/live-steer.mjs	2dec6231b110
+2026-10-28T06:19:57Z	typecheck	0	2	npx tsc --noEmit -p .	143ab8c7de33
+2026-10-28T06:19:59Z	ex6	0	13	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	143ab8c7de33
