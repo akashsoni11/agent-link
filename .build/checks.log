@@ -326,3 +326,7 @@
 2026-10-28T09:39:13Z	ex4	0	2	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=kill test/spawn.test.mjs	3001878be148
 2026-10-28T09:39:16Z	ex5	0	6	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=worker\ events\|busy\ wait test/spawn.test.mjs test/router.test.mjs	3001878be148
 2026-10-28T09:40:27Z	ex6	0	38	node scripts/live-spawn.mjs	3dd8b6660013
+2026-10-28T09:42:30Z	compare	0	1	bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0	61e4d7172069
+2026-10-28T09:42:37Z	build	0	2	npm run build	61e4d7172069
+2026-10-28T09:42:39Z	typecheck	0	2	npx tsc --noEmit -p .	61e4d7172069
+2026-10-28T09:42:41Z	tests	0	25	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	61e4d7172069

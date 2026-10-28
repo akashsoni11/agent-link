@@ -78,6 +78,13 @@ for (const k of relied) {
     if (other.length) additive.push(`ThreadItem: unread variants ${other.join(', ')}`);
   } else if (!compatible(k, a.v2[k], b.v2[k])) fail(`${k} changed`);
 }
+// src/workers.ts (kill, waiting-on-human): used where the release has them (0.164+); calls degrade to errors before that.
+const sinceRelease = ['ThreadBackgroundTerminal', 'ThreadBackgroundTerminalsListParams', 'ThreadBackgroundTerminalsListResponse',
+  'ThreadBackgroundTerminalsTerminateParams', 'ServerRequestResolvedNotification'];
+for (const k of sinceRelease) if (a.v2[k] && (!b.v2[k] || !compatible(k, a.v2[k], b.v2[k]))) fail(`${k} changed or removed`);
+for (const m of ['thread/backgroundTerminals/list', 'thread/backgroundTerminals/terminate'])
+  if (a.client.includes(m) && !b.client.includes(m)) fail(`client request ${m} removed`);
+if (a.notifications.includes('serverRequest/resolved') && !b.notifications.includes('serverRequest/resolved')) fail('notification serverRequest/resolved removed');
 if (additive.length) console.log('relied-upon, compatible', JSON.stringify(additive));
 for (const k of ['InitializeParams', 'InitializeResponse'])
   if (JSON.stringify(a.all[k]) !== JSON.stringify(b.all[k])) fail(`${k} changed`);

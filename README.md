@@ -197,6 +197,21 @@ For a reply, send to the original sender's stub and start with
 Unmarked messages are notifications. Follow the exact request id in the received frame, not a
 name or whichever request was most recent.
 
+### Spawned Codex workers
+
+A session can start visible Codex workers itself and direct them over agent-link only:
+
+```sh
+node dist/cli.js spawn codex --name w1 --cwd ~/Projects/app --scope app-refactor --json   # tmux al-w1, joined as w1, READY
+node dist/cli.js workers --json        # activity, waiting on human, pending messages
+node dist/cli.js kill w1 --json        # interrupt + stop its commands in the app-server, TUI, pane
+```
+
+Scope text comes only from owner files in `~/.config/agent-link/scopes/` (or `scopes` in
+`config.json`). Failures are named (`trust_prompt` with its path, `update_menu`, `version_refused`,
+`join_timeout`, `ready_timeout`) and leave nothing running. The spawning Claude session gets short
+pushed events. See [spawned workers](docs/spawn.md).
+
 ## MCP tools, identity and delivery meaning
 
 Codex and Grok expose the official-SDK MCP server's four tools (the harness may prefix their names):
