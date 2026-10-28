@@ -38,3 +38,61 @@ From its own shell, a Claude session runs `agent-link spawn codex --name w1 --cw
 - Daemon: a `workers` table (name, request_id unique, state, endpoint/thread/pid/pid_start, tmux, pane, cwd, worktree, branch, scope path+sha, orchestrator, hang_minutes, kickoff_turn). Owner methods: `scope`, `worker.reserve|bind|update|stop|killed`, `workers`, `escalations`. Codex keeps per-thread turn tracking (active, busy_since, last event, last completed turn and answer, pending server requests).
 - CLI (`src/spawn.ts`): tmux and process work happen client-side (the launchd env lacks the user's tmux and PATH); the daemon handles the app-server side and the records. Launch goes through a generated `launch.sh` plus a `kickoff.md` file under `<state>/workers/<name>/`, which keeps the tmux command short.
 - Stubs re-register when an endpoint's name changes.
+
+## Finish
+**Outcome**: ready
+**Run**: `npm run build && launchctl kickstart -k gui/$(id -u)/local.agent-link.daemon && node dist/cli.js spawn codex --name try1 --cwd "$PWD" --json` (then `node dist/cli.js kill try1 --json`). The daemon restart loads the new owner methods. It disconnects attached TUIs once (they reconnect by themselves), so it is not run for you.
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | `spawn codex` → tmux `al-w1`, bound by pane-pid ancestry, pinned name, launcher recipe + update check off + no notify, kickoff with standing instructions and owner scope (sha256), orchestrator by ancestry, idempotent `--request-id` | pass | `ex1` |
+| 2 | Scope refused unless a bare name of a safe owner file; trust_prompt (exact path, spaces kept), update_menu, version_refused, join/ready timeouts, launch_failed, name_taken, max_workers; nothing left running | pass | `ex2` |
+| 3 | Pinned name survives a rejoin and a retitled thread; first name kept for other Codex endpoints; Claude stub follows the rename | pass | `ex3` (old code fails: `ex3-before-fix`) |
+| 4 | `kill`: turn/interrupt + background terminals terminated, thread-marked command, TUI and pane stopped, endpoint left, queued mail failed with "worker killed" notice; a reused name targets the live worker | pass | `ex4` |
+| 5 | Pushed one-line events (waiting_on_human, turn without answer for each quiet turn, suspect_hang, exited); clean `workers`/`escalations` JSON; busy-wait keeps queued mail | pass | `ex5` |
+| 6 | Real Codex 0.164.0: READY, request answered PONG, kill stopped a running shell loop (ticks 3 → 3), fresh repo → trust_prompt with its path | pass | `ex6` |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| spawn-dev | pass | 0 | 2026-10-28T09:36:54Z | 23 | 3 | STALE 23233aad9914 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs` |
+| tests | pass | 0 | 2026-10-28T09:50:25Z | 33 | 3 | current | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test` |
+| ex3 | pass | 0 | 2026-10-28T09:50:13Z | 1 | 2 | current | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=pinned\ name test/codex-proxy.test.mjs test/stubs.test.mjs` |
+| ex3-before-fix | FAIL | 1 | 2026-10-28T09:38:43Z | 1 | 2 | STALE 3001878be148 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=pinned\ name test/stubs.test.mjs` |
+| ex1 | pass | 0 | 2026-10-28T09:49:53Z | 2 | 2 | current | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=spawn\ ready test/spawn.test.mjs` |
+| ex2 | pass | 0 | 2026-10-28T09:49:55Z | 17 | 2 | current | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=spawn\ fail\\|scope test/spawn.test.mjs` |
+| ex4 | pass | 0 | 2026-10-28T09:50:13Z | 5 | 2 | current | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=kill test/spawn.test.mjs` |
+| ex5 | pass | 0 | 2026-10-28T09:50:18Z | 7 | 2 | current | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=worker\ events\\|busy\ wait test/spawn.test.mjs test/router.test.mjs` |
+| ex6 | pass | 0 | 2026-10-28T09:51:07Z | 37 | 2 | current | `node scripts/live-spawn.mjs` |
+| compare | pass | 0 | 2026-10-28T09:50:58Z | 1 | 2 | current | `bash -c node\ scripts/compare-codex.mjs\ 0.164.0\ 0.165.0\ \&\&\ node\ scripts/compare-codex.mjs\ 0.162.1\ 0.165.0` |
+| build | pass | 0 | 2026-10-28T09:49:49Z | 2 | 2 | current | `npm run build` |
+| typecheck | pass | 0 | 2026-10-28T09:49:51Z | 2 | 2 | current | `npx tsc --noEmit -p .` |
+| review-fixes | pass | 0 | 2026-10-28T09:48:33Z | 32 | 1 | current | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/spawn.test.mjs` |
+| review-fixes-before | FAIL | 1 | 2026-10-28T09:49:20Z | 15 | 1 | STALE 05cfab4aeec8 | `env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=reused\ name\\|worker\ events test/zz-before.test.mjs` |
+
+Source: .build/checks.log since ae4425b — 14 check name(s) ran, 0 listed but not run, 3 stale. Current candidate: 506241134037.
+
+The `*-before*` FAIL rows are deliberate runs on pre-fix code (they must fail). `spawn-dev` was an early development run. The report was generated with the owner's untracked `docs/suggestions/claude-subagent-codex.md` excluded, as it was during the runs; the code candidate is identical.
+
+### Example changes since the brief
+none
+
+### Limitations
+- **Abandoned spawns hold their name.** If the spawn CLI itself is killed mid-spawn (e.g. a shell timeout), its record stays `starting` and counts toward the 8-worker cap until `kill <name>` cleans it up.
+- **Kill's process catch is layered, not total.** Real Codex 0.164 lists the loop as a background terminal but with `osPid: null`; `turn/interrupt` + `terminate` stopped it in the live run. The `CODEX_THREAD_ID` scan only sees non-platform binaries (macOS hides `/bin/sh`'s environment).
+- **Kill after the TUI already died** uses a direct app-server connection for interrupt and terminals. That path is tested offline only, not against real Codex.
+- Event dedupe and turn tracking are in memory: after a daemon restart, a still-open approval can fire `worker_waiting_on_human` again, and a worker that was mid-spawn won't be marked ready.
+- `waiting_on_human` posts a macOS notification by default (`"workers": {"notify_owner": false}` in `config.json` turns it off). `worker_ready` is not pushed, because spawn returns it.
+- Scope protection against Claude writing scope files itself still needs your Claude Code `permissions.deny` rule for `~/.config/agent-link/scopes/`.
+- Not built (excluded): the worktree slot pool and `scope approve`, receipts on the Claude → stub leg, `respawn`. A fresh `--worktree` path fails as `trust_prompt` until you trust it.
+- Two `codex app-server --listen …/.build/live/steer-*` processes (pids 8970, 21997) left by the previous build's live check are still running; I was not permitted to stop them. To stop them: `kill 8970 21997`. This build's live check runs its app-server in its own process group and left nothing behind.
+
+### Review
+- `Review: BLOCK — 3 blocking finding(s) (codex, base ae4425b; .build/review.md)`:
+  - `kill` picked the oldest record after a name was reused;
+  - a turn finishing within another's grace period lost its event;
+  - trust paths containing spaces were truncated.
+
+  All three were fixed in 8e05926. Named lookups now pick the live or latest record, every completion is kept, and the trust path parser reads whole lines. Each fix has a regression test that fails on the old code (`review-fixes-before`).
+- `Review verify: PASS (3 of 3 finding(s) fixed; codex, fixes e1e9aac..8e05926; .build/review-verify.md)`
