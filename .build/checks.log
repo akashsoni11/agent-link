@@ -374,3 +374,6 @@
 2026-10-28T10:39:16Z	ex4	0	27	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test --test-name-pattern=worker\ events test/spawn.test.mjs	7d7e68976184
 2026-10-28T10:39:43Z	ex5	1	85	bash -c env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ node\ --test\ --test-name-pattern=\'workers\ migration\'\ test/queue.test.mjs\ \&\&\ env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ npm\ test\ \&\&\ node\ scripts/live-spawn.mjs	7d7e68976184
 2026-10-28T10:41:26Z	ex5	0	109	bash -c env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ node\ --test\ --test-name-pattern=\'workers\ migration\'\ test/queue.test.mjs\ \&\&\ env\ TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t\ npm\ test\ \&\&\ node\ scripts/live-spawn.mjs	7d7e68976184
+2026-11-06T06:58:16Z	compare-union	0	0	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t node --test test/compare-codex.test.mjs	2f395126a549	.
+2026-11-06T06:58:27Z	full-tests	0	79	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	2f395126a549	.
+2026-11-06T06:59:54Z	admit-0167	0	67	node dist/codex-watch.js	2f395126a549	.
