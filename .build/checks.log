@@ -378,3 +378,4 @@
 2026-11-06T06:58:27Z	full-tests	0	79	env TMPDIR=/Users/tanujsharma/Projects/agent-link/.build/t npm test	2f395126a549	.
 2026-11-06T06:59:54Z	admit-0167	0	67	node dist/codex-watch.js	2f395126a549	.
 2026-11-09T11:46:40Z	skill-lint	0	0	bash -c $'head -4 skills/agent-link/SKILL.md | grep -q "^name: agent-link$" && head -4 skills/agent-link/SKILL.md | grep "^description: Use when" && ! grep -n $\'\342\206\222\' skills/agent-link/SKILL.md'	7549fb7f8b93	.
+2026-11-09T12:18:17Z	skill-frontmatter	0	0	bash -c env\ TMPDIR=\$PWD/.build/t\ node\ --test\ test/skill.test.mjs\ \&\&\ python3\ -c\ \"import\ yaml\;\ d=yaml.safe_load\(open\(\\\"skills/agent-link/SKILL.md\\\"\).read\(\).split\(\\\"---\\\"\)\[1\]\)\;\ assert\ d\[\\\"name\\\"\]==\\\"agent-link\\\"\;\ print\(d\[\\\"description\\\"\]\)\"	a90edfcb442d	.

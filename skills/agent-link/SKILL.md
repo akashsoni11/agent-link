@@ -1,6 +1,6 @@
 ---
 name: agent-link
-description: Use when another coding-agent session on this Mac (Claude Code, Codex, Grok, Pi) should be asked, told or answered something, when an `[agent-link: peer message …]` arrives, or when a session is missing from the agent list or shows as Not Joined.
+description: "Use when another coding-agent session on this Mac (Claude Code, Codex, Grok, Pi) should be asked, told or answered something, when an `[agent-link: peer message …]` arrives, or when a session is missing from the agent list or shows as Not Joined."
 ---
 
 # agent-link
