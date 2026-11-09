@@ -212,6 +212,19 @@ Scope text comes only from owner files in `~/.config/agent-link/scopes/` (or `sc
 `join_timeout`, `ready_timeout`) and leave nothing running. The spawning Claude session gets short
 pushed events. See [spawned workers](docs/spawn.md).
 
+### The `agent-link` skill for agents
+
+[`skills/agent-link/SKILL.md`](skills/agent-link/SKILL.md) tells any session how to use the network:
+finding peers, request and reply conventions per harness, what delivery states mean, how to treat a
+received peer message, and how to report a session that has not joined. It is the one source for these
+rules for agents; this README stays the owner's reference. Install it by linking the folder, so it
+follows this checkout (owner action):
+
+```sh
+ln -s "$PWD/skills/agent-link" ~/.claude/skills/agent-link    # Claude Code
+ln -s ~/.claude/skills/agent-link ~/.agents/skills/agent-link # Codex
+```
+
 ## MCP tools, identity and delivery meaning
 
 Codex and Grok expose the official-SDK MCP server's four tools (the harness may prefix their names):
