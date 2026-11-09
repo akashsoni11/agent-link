@@ -66,16 +66,18 @@ function compatible(k, x, y) {
   if (Object.keys(x.properties).some(p => bare(x.properties[p]) !== bare(y.properties[p]))) return false;
   additive.push(`${k}: optional ${added.join(', ')}`); return true;
 }
-// ThreadItem is a union: agent-link reads only the agentMessage variant (item/completed final answer).
+// Unions where agent-link touches one variant: it reads only ThreadItem agentMessage (item/completed final
+// answer) and sends only UserInput text (turn/start, turn/steer). Other variants may change; none may vanish.
+const unions = { ThreadItem: 'agentMessage', UserInput: 'text' };
 const variants = d => Object.fromEntries(d.oneOf.map(v => [v.properties.type.enum[0], v]));
 for (const k of relied) {
   if (!a.v2[k]) fail(`${k} absent in ${before}`);
-  else if (k === 'ThreadItem') {
-    const x = variants(a.v2[k]), y = variants(b.v2[k]);
-    for (const t of Object.keys(x)) if (!y[t]) fail(`ThreadItem variant ${t} removed`);
-    if (bare(x.agentMessage) !== bare(y.agentMessage)) fail('ThreadItem agentMessage variant changed');
-    const other = Object.keys(x).filter(t => y[t] && JSON.stringify(x[t]) !== JSON.stringify(y[t]));
-    if (other.length) additive.push(`ThreadItem: unread variants ${other.join(', ')}`);
+  else if (unions[k]) {
+    const used = unions[k], x = variants(a.v2[k]), y = variants(b.v2[k]);
+    for (const t of Object.keys(x)) if (!y[t]) fail(`${k} variant ${t} removed`);
+    if (bare(x[used]) !== bare(y[used])) fail(`${k} ${used} variant changed`);
+    const other = Object.keys(x).filter(t => t !== used && y[t] && JSON.stringify(x[t]) !== JSON.stringify(y[t]));
+    if (other.length) additive.push(`${k}: unused variants ${other.join(', ')}`);
   } else if (!compatible(k, a.v2[k], b.v2[k])) fail(`${k} changed`);
 }
 // src/workers.ts (kill, waiting-on-human): used where the release has them (0.164+); calls degrade to errors before that.
