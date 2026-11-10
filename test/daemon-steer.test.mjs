@@ -14,7 +14,7 @@ async function until(predicate, description, timeout = 3000) {
   assert.fail(description);
 }
 
-async function run(t, codexConfig) {
+async function run(t, codexConfig, goal = null) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/ds-'));
   const prior = { state: process.env.AGENT_LINK_STATE, socket: process.env.AGENT_LINK_SOCKET };
@@ -29,6 +29,7 @@ async function run(t, codexConfig) {
       let result = {};
       if (m.method === 'thread/start') result = { thread: { id: native, cwd: dir, cliVersion: '0.164.0', ephemeral: false } };
       if (m.method === 'thread/read') result = { thread: { id: native, status: { type: native === 'steer-target' ? 'active' : 'idle' } } };
+      if (m.method === 'thread/goal/get') result = { goal: native === 'steer-target' && goal ? { threadId: native, objective: 'long migration', status: goal } : null };
       if (m.method === 'turn/start') result = { turn: { id: 'started-turn' } };
       if (m.method === 'turn/steer') result = { turnId: m.params.expectedTurnId };
       ws.send(JSON.stringify({ id: m.id, result }));
@@ -82,5 +83,24 @@ test('daemon steering: without codex.steer a busy turn is not steered', async t 
   const trace = await control({ method: 'trace', id: sent.id });
   assert.equal(trace.message.state, 'queued'); assert.equal(trace.message.reason, 'native busy; waiting for idle');
   assert.deepEqual(trace.attempts, []);
+  assert.equal(calls.some(m => m.method === 'turn/steer' || m.method === 'turn/start'), false);
+});
+
+test('daemon steering: without codex.steer, a busy thread running an active goal is steered', async t => {
+  const { control, calls, sent } = await run(t, {}, 'active');
+  const trace = await until(async () => { const tr = await control({ method: 'trace', id: sent.id }); return tr.message.state === 'delivered' && tr; }, 'goal-steered delivery');
+  assert.equal(trace.message.turn_id, 'human-turn');
+  assert.ok(calls.some(m => m.native === 'steer-target' && m.method === 'thread/goal/get'), 'the goal was read from Codex');
+  const steer = calls.find(m => m.method === 'turn/steer');
+  assert.equal(steer.native, 'steer-target'); assert.equal(steer.params.expectedTurnId, 'human-turn');
+  assert.deepEqual(Object.keys(steer.params).sort(), ['expectedTurnId', 'input', 'threadId']);
+  assert.equal(calls.some(m => m.method === 'turn/start'), false);
+});
+
+test('daemon steering: without codex.steer, a busy thread whose goal is paused is not steered', async t => {
+  const { control, calls, sent } = await run(t, {}, 'paused');
+  await until(() => calls.filter(m => m.native === 'steer-target' && m.method === 'thread/read').length >= 3, 'daemon probes the busy target');
+  const trace = await control({ method: 'trace', id: sent.id });
+  assert.equal(trace.message.state, 'queued'); assert.deepEqual(trace.attempts, []);
   assert.equal(calls.some(m => m.method === 'turn/steer' || m.method === 'turn/start'), false);
 });

@@ -355,3 +355,93 @@ test('native Codex proxy: pinned name survives a rejoin with a new generation an
   const back = await until(() => { const e = f.store.endpoint(unpinned.id); return e.joined && e; });
   assert.equal(back.name, 'codex-00000001', 'a non-spawned Codex endpoint keeps its first name');
 });
+
+// Goal mode: Codex starts the next goal turn the moment one ends, so the thread is never idle. A busy thread whose
+// goal is active is steered without the owner's codex.steer; any other goal state waits for idle as before.
+test('native Codex proxy: goal — an active goal is steered without opt-in; paused, cleared or unknown goals wait', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/px-'));
+  const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
+  const upstream = createServer(); const wss = new WebSocketServer({ server: upstream });
+  let native, busy = false, goalGet = 'error', turns = 0; const calls = [];
+  const emit = (method, params) => native.send(JSON.stringify({ method, params }));
+  wss.on('connection', ws => {
+    native = ws;
+    ws.on('message', data => {
+      const m = JSON.parse(data.toString()); if (!m.method || m.id === undefined) return;
+      calls.push(m);
+      if (m.method === 'thread/goal/get' && goalGet === 'error') { ws.send(JSON.stringify({ id: m.id, error: { code: -32601, message: 'method not found' } })); return; }
+      let result = {};
+      if (m.method === 'thread/start') result = { thread: { id: 'goal-thread', cwd: dir, cliVersion: '0.164.0', ephemeral: false } };
+      if (m.method === 'thread/read') result = { thread: { id: 'goal-thread', status: { type: busy ? 'active' : 'idle' } } };
+      if (m.method === 'thread/goal/get') result = { goal: { threadId: 'goal-thread', objective: 'migrate', status: goalGet } };
+      if (m.method === 'turn/start') result = { turn: { id: `native-turn-${++turns}` } };
+      if (m.method === 'turn/steer') result = { turnId: m.params.expectedTurnId };
+      ws.send(JSON.stringify({ id: m.id, result }));
+    });
+  });
+  await new Promise(r => upstream.listen(join(dir, 'up.sock'), r));
+  const proxy = new Codex(store, router, join(dir, 'proxy.sock'), join(dir, 'up.sock'), () => {});
+  await proxy.start(); router.adapters.set('codex', proxy);
+  const client = new WebSocket(`ws+unix://${join(dir, 'proxy.sock')}:/`);
+  const received = []; client.on('message', data => received.push(JSON.parse(data.toString())));
+  await new Promise((r, j) => { client.once('open', r); client.once('error', j); });
+  t.after(async () => { client.terminate(); await proxy.close(); for (const c of wss.clients) c.terminate(); wss.close(); await new Promise(r => upstream.close(r)); store.close(); await rm(dir, { recursive: true }); });
+  client.send(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'goal' } } }));
+  await until(() => received.find(m => m.id === 1));
+  client.send(JSON.stringify({ id: 2, method: 'thread/start', params: {} }));
+  const target = await until(() => store.endpoints().find(e => e.native === 'goal-thread' && e.joined));
+  const sender = store.join({ native: 'other', name: 'other', harness: 'codex', cwd: dir, binding: 'other', seen: Date.now() });
+  const send = (key, kind = 'notification', body = key) => router.send(sender.id, key, { to: target.id, kind, body });
+  const steers = () => calls.filter(m => m.method === 'turn/steer');
+  const starts = () => calls.filter(m => m.method === 'turn/start');
+  const goalGets = () => calls.filter(m => m.method === 'thread/goal/get');
+  assert.equal(proxy.steering, false, 'the owner has not opted in');
+
+  // A Codex without the goal surface (thread/goal/get errors) is not a goal thread: the busy turn is not steered.
+  busy = true; emit('turn/started', { threadId: 'goal-thread', turn: { id: 'goal-turn-1', status: 'inProgress' } });
+  await until(() => store.endpoint(target.id).activity === 'busy');
+  const first = send('first');
+  await router.tick(); await router.tick();
+  assert.ok(goalGets().length >= 1, 'the probe asks for the busy thread\'s goal');
+  assert.deepEqual(goalGets()[0].params, { threadId: 'goal-thread' });
+  assert.equal(store.message(first.id).state, 'queued'); assert.equal(steers().length, 0);
+
+  // The goal becomes active (notification on the TUI's connection): the running turn is steered.
+  emit('thread/goal/updated', { threadId: 'goal-thread', turnId: 'goal-turn-1', goal: { threadId: 'goal-thread', objective: 'migrate', status: 'active' } });
+  await sleep(20); await router.tick();
+  assert.equal(store.message(first.id).state, 'delivered'); assert.equal(store.message(first.id).turn_id, 'goal-turn-1');
+  const [steer] = steers();
+  assert.deepEqual(Object.keys(steer.params).sort(), ['expectedTurnId', 'input', 'threadId'], 'no settings or permission overrides');
+  assert.equal(steer.params.threadId, 'goal-thread'); assert.equal(steer.params.expectedTurnId, 'goal-turn-1');
+  assert.match(steer.params.input[0].text, /Delivered into your running turn/); assert.match(steer.params.input[0].text, /\n\nfirst$/);
+  assert.equal(starts().length, 0, 'goal steering never starts a turn');
+
+  // Paused, then cleared: not steered.
+  emit('thread/goal/updated', { threadId: 'goal-thread', goal: { threadId: 'goal-thread', objective: 'migrate', status: 'paused' } });
+  await sleep(20);
+  const second = send('second');
+  await router.tick(); await router.tick();
+  assert.equal(store.message(second.id).state, 'queued', 'a paused goal is not steered'); assert.equal(steers().length, 1);
+  emit('thread/goal/cleared', { threadId: 'goal-thread' });
+  await sleep(20); await router.tick();
+  assert.equal(store.message(second.id).state, 'queued', 'a cleared goal is not steered'); assert.equal(steers().length, 1);
+
+  // Attached mid-goal with no notification heard (e.g. after a daemon restart): thread/goal/get finds it active.
+  proxy.goals.clear(); goalGet = 'active';
+  const gets = goalGets().length;
+  await router.tick();
+  assert.ok(goalGets().length > gets);
+  assert.equal(store.message(second.id).state, 'delivered'); assert.equal(steers().at(-1).params.expectedTurnId, 'goal-turn-1');
+
+  // Goal paused and the turn ends: the waiting message is started as a new turn, not steered.
+  emit('thread/goal/updated', { threadId: 'goal-thread', goal: { threadId: 'goal-thread', objective: 'migrate', status: 'paused' } });
+  await sleep(20);
+  const third = send('third');
+  await router.tick();
+  assert.equal(store.message(third.id).state, 'queued'); const steered = steers().length;
+  busy = false; emit('turn/completed', { threadId: 'goal-thread', turn: { id: 'goal-turn-1', status: 'completed' } });
+  await sleep(20); await router.tick();
+  assert.equal(store.message(third.id).state, 'delivered'); assert.equal(starts().length, 1); assert.equal(steers().length, steered);
+  assert.doesNotMatch(starts()[0].params.input[0].text, /Delivered into your running turn/);
+});

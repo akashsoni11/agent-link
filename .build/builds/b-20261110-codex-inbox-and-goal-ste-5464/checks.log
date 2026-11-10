@@ -3,3 +3,5 @@
 2026-11-10T09:30:23Z	ex2	1	1	node --test --test-name-pattern=inbox test/router.test.mjs	32e107f4b463	.
 2026-11-10T09:30:31Z	ex2	0	0	node --test --test-name-pattern=inbox test/router.test.mjs	f542393bdb03	.
 2026-11-10T09:30:59Z	ex1	0	2	node --test test/daemon-inbox.test.mjs	ebda029c43e1	.
+2026-11-10T09:32:33Z	ex3	0	1	node --test --test-name-pattern=goal test/codex-proxy.test.mjs	718fc1b64479	.
+2026-11-10T09:32:44Z	ex4	0	3	node --test test/daemon-steer.test.mjs	ae86cd14ab09	.

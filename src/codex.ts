@@ -24,6 +24,7 @@ export type Track = {
   /** Native server requests (approvals, user input) the TUI has not answered yet. */
   waiting: Map<string, { method: string; since: number }>;
 };
+const GOAL_FRESH_MS = 30_000;
 type Owned = { message: string; turn?: string; answer: string; clean: boolean; complete: boolean; last: number; stalled: boolean; steers: number };
 class Tunnel {
   current?: string;
@@ -106,6 +107,12 @@ export class Codex implements Adapter {
   constructor(readonly store: Store, readonly router: Router, readonly socket: string, readonly backend: string,
     readonly diagnostic: (s: string) => void = console.error, readonly allowlist?: string) {}
   readonly tracks = new Map<string, Track>();
+  /**
+   * Each thread's goal status (`active`, `paused`, ...; null when it has none), from thread/goal/updated|cleared or
+   * the probe's thread/goal/get. A thread with an active goal starts its next turn itself the moment one ends, so it
+   * is never idle; such a thread is steered without the owner's `codex.steer` opt-in.
+   */
+  readonly goals = new Map<string, { status: string | null; at: number }>();
   track(native: string): Track {
     let track = this.tracks.get(native);
     if (!track) this.tracks.set(native, track = { last_event: Date.now(), answer: '', waiting: new Map(), completions: [] });
@@ -199,6 +206,8 @@ export class Codex implements Adapter {
     if (t.current && (!p.threadId || p.threadId === t.current)) {
       if (event.method === 'turn/started') t.active = p.turn?.id ?? p.turnId;
       if (event.method === 'turn/completed' || (event.method === 'thread/status/changed' && p.status?.type !== 'active')) t.active = undefined;
+      if (event.method === 'thread/goal/updated') this.goals.set(t.current, { status: p.goal?.status ?? null, at: Date.now() });
+      if (event.method === 'thread/goal/cleared') this.goals.set(t.current, { status: null, at: Date.now() });
       this.observe(this.track(t.current), event);
       const e = this.store.endpoints().find(e => e.harness === 'codex' && e.native === t.current && e.joined);
       if (e) {
@@ -272,8 +281,18 @@ export class Codex implements Adapter {
       if (!t.alive || t.current !== endpoint.native) return 'gone';
       const activity = thread.status?.type === 'idle' ? 'idle' : thread.status?.type === 'active' ? 'busy' : 'unknown';
       this.store.activity(endpoint.id, activity);
+      if (activity === 'busy' && !this.steering) await this.goal(t, endpoint.native);
       return thread.status?.type === 'idle' ? 'idle' : 'busy';
     } catch { return t.alive && t.current === endpoint.native ? 'busy' : 'gone'; }
+  }
+  /** Learns a busy thread's goal status when no notification has said it within the last 30 s. */
+  private async goal(t: Tunnel, native: string) {
+    const known = this.goals.get(native);
+    if (known && Date.now() - known.at < GOAL_FRESH_MS) return;
+    try {
+      const { goal } = await t.call('thread/goal/get', { threadId: native }, 3000);
+      this.goals.set(native, { status: goal?.status ?? null, at: Date.now() });
+    } catch { this.goals.set(native, { status: null, at: Date.now() }); } // no goal surface, or no answer: not a goal thread
   }
   async deliver(endpoint: Endpoint, message: Message, text: string): Promise<Delivery> {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
@@ -297,7 +316,8 @@ export class Codex implements Adapter {
   }
   canSteer(endpoint: Endpoint) {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
-    return this.steering && !!t?.active && t.steerRefused !== t.active;
+    const goal = this.goals.get(endpoint.native)?.status === 'active';
+    return (this.steering || goal) && !!t?.active && t.steerRefused !== t.active;
   }
   /** Peer input joins the running turn; only threadId, expectedTurnId and input are sent, never settings. */
   async steer(endpoint: Endpoint, message: Message, text: string): Promise<Delivery> {
