@@ -50,3 +50,63 @@ the owner turning on `codex.steer`.
 - Pre-existing work, never stage: `docs/suggestions/claude-subagent-codex.md` (untracked).
 - Live run 1 (`.build/live/goal-1794303387456`): /goal set the goal, the message was steered into the goal turn in 144 ms, the recipient also called `inbox` on its own; its ack to `ep_…@1` was refused → example 7. Run 2 passed.
 - Plan: Router.inbox(caller, limit) in a store transaction → daemon `tool` case `inbox` → MCP schema/description → frame tool line. Codex: tunnel `goal` {status, at}; event() updates it; probe() refreshes via thread/goal/get when busy; canSteer = (steering || goal active) && active turn && not refused.
+
+## Finish
+**Outcome**: ready with limitations
+**Candidate**: 3b09b09c862a
+**Intent**: 56a34e9389ec (revision 3)
+**Run**: `launchctl kickstart -k gui/$(id -u)/local.agent-link.daemon` (the code is already built into `dist/`; the restart drops attached Codex windows' connection once, so it is the owner's to run when convenient)
+
+### Examples
+| # | Example (short) | Result | Evidence |
+|---|---|---|---|
+| 1 | Busy Codex thread reads its two waiting messages via `inbox` through the daemon; marked delivered (`read via inbox`, `inbox` attempt); never pushed when idle; read request stays open ~10 min and `reply` closes it | pass | `ex1` |
+| 2 | `inbox` excludes in-flight, expired, earlier-generation and other endpoints' messages; `limit` batches with `remaining`; retries replay; unjoined caller refused; a read during a pending probe stands | pass | `ex2` (probe race: `f1-before-fix` failed, `f1` passed) |
+| 3 | Real proxy: active goal (notification or `thread/goal/get`) is steered with only threadId/expectedTurnId/input and no opt-in; paused/complete/cleared/unknown wait; a late lookup never beats a newer notification | pass | `ex3` (late-lookup race: `f1b-before-fix` failed, then passed) |
+| 4 | Daemon without `codex.steer`: active goal steered, paused goal and no goal not steered | pass | `ex4` |
+| 5 | Full suite (85/85), comparison accepts 0.165.0→0.167.0 with the goal surface relied upon, docs/frame/MCP name `inbox` | pass | `ex5` |
+| 6 | Real Codex 0.167 TUI with `/goal` active, no steer opt-in, receives a tagged peer notification mid-turn (229 ms) and acks it | pass | `ex6` (run 1 failed on the ack address → example 7; later runs passed) |
+| 7 | Frame's `id@generation` accepted as a send target at the current generation; restarted target refused | pass | `ex7`; owner accepted (D2) |
+
+### Checks
+| Check | Result | Exit | Last run (UTC) | Secs | Runs | Candidate | Command |
+|---|---|---|---|---|---|---|---|
+| ex2 | pass | 0 | 2026-11-10T09:55:09Z | 1 | 6 | current | `node --test --test-name-pattern=inbox test/router.test.mjs` |
+| ex1 | pass | 0 | 2026-11-10T09:55:07Z | 1 | 4 | current | `node --test test/daemon-inbox.test.mjs` |
+| ex3 | pass | 0 | 2026-11-10T09:55:09Z | 1 | 4 | current | `node --test --test-name-pattern=goal test/codex-proxy.test.mjs` |
+| ex4 | pass | 0 | 2026-11-10T09:55:10Z | 2 | 4 | current | `node --test test/daemon-steer.test.mjs` |
+| ex5 | pass | 0 | 2026-11-10T09:55:13Z | 80 | 4 | current | `` bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test\ 2\>\&1\ \\|\ tail\ -12\ \&\&\ AGENT_LINK_SURFACES=\$HOME/.local/state/agent-link/codex-surface\ node\ scripts/compare-codex.mjs\ 0.165.0\ 0.167.0\ \&\&\ grep\ -q\ \"inbox\ \(read\ waiting\ messages\ now\"\ dist/router.js\ \&\&\ grep\ -q\ \"inbox:\"\ dist/mcp.js\ \&\&\ grep\ -q\ \"\\|\ \\\`inbox\\\`\"\ README.md\ \&\&\ grep\ -q\ \"MCP\ \\\`inbox\\\`\"\ skills/agent-link/SKILL.md\ \&\&\ echo\ DOCS-OK `` |
+| ex6 | pass | 0 | 2026-11-10T09:56:33Z | 83 | 4 | current | `node scripts/live-goal-steer.mjs` |
+| ex7 | pass | 0 | 2026-11-10T09:55:13Z | 1 | 3 | current | `node --test --test-name-pattern=identity test/router.test.mjs` |
+| f1-before-fix | FAIL | 1 | 2026-11-10T09:48:38Z | 0 | 1 | STALE e3a7f6706645 | `node --test --test-name-pattern=pending\ delivery\ probe test/router.test.mjs` |
+| f1 | pass | 0 | 2026-11-10T09:48:45Z | 0 | 1 | STALE 645b4f221ba7 | `node --test --test-name-pattern=pending\ delivery\ probe test/router.test.mjs` |
+| f1b-before-fix | FAIL | 1 | 2026-11-10T09:54:47Z | 1 | 1 | STALE 3a3dcc979e64 | `node --test --test-name-pattern=late\ thread/goal/get test/codex-proxy.test.mjs` |
+| f1b | pass | 0 | 2026-11-10T09:54:56Z | 0 | 1 | current | `node --test --test-name-pattern=late\ thread/goal/get test/codex-proxy.test.mjs` |
+
+Source: .build/builds/b-20261110-codex-inbox-and-goal-ste-5464/checks.log — 11 check name(s) ran, 0 listed but not run, 3 stale. Current candidate: 3b09b09c862a.
+Latest output per check: .build/builds/b-20261110-codex-inbox-and-goal-ste-5464/output/<name>.log (not committed).
+
+### Tests
+- Added `test/daemon-inbox.test.mjs` (pull delivery end to end through the tool socket).
+- Extended `test/router.test.mjs`: inbox filtering/batching/retry, inbox vs pending probe (review F1), `id@generation` addressing.
+- Extended `test/codex-proxy.test.mjs`: goal steering states, and late `thread/goal/get` vs newer notification (review F1, 2nd review).
+- Extended `test/daemon-steer.test.mjs` (goal active/paused without opt-in) and `test/compare-codex.test.mjs` (goal surface change fails comparison).
+- Added `scripts/live-goal-steer.mjs` (real Codex, isolated daemon and app-server).
+
+### Intent changes since the brief
+- D1 (2026-11-10, rev 2): builder — added example 7 (the frame's `id@generation` is accepted as a send target), implied by example 6.
+- D2 (2026-11-10, rev 3): owner — accepted example 7: "ok add this , I accept it".
+
+### Limitations
+- Nothing is live until the owner restarts the daemon (pid 1457, started 2026-11-03); the build did not touch it. New Codex sessions already get `dist/mcp.js` with `inbox`, which answers `unknown tool` from the old daemon until then; the symlinked skill says so.
+- Whether a Codex 0.167 window reconnects by itself after a daemon restart is not verified (2026-10-16 notes say a 0.163 window did not; 2026-10-28 notes say they do). Worst case: relaunch with `codex resume <thread>`; the running goal turn lives in the app-server and is not interrupted.
+- On restart, a reconnecting Codex window rejoins at a new generation, so messages still queued for its old generation (the 24 for codex-27822533) fail with "endpoint gone or generation changed" and their senders get notices.
+- Goal steering also steers a human-started turn while a goal is active (no per-turn trigger exists on the wire); accepted in Open assumptions.
+
+### Review
+**Open blockers**: none
+**Non-blocking limitations**: 1 — the reviewer judged the full suite and live run from recorded evidence rather than re-running them.
+- Review 1: BLOCK — F1 (a pending probe overwrote an inbox read) fixed with a state re-check right after the probe; F2 (missing Decisions line) fixed by recording D1.
+- Review 2 (required because recording D1 changed the intent): BLOCK — F1 (a late `thread/goal/get` answer beat a newer goal notification) fixed so a notification received during the lookup wins; F2 (example 7 lacked owner approval).
+- `Review verify: BLOCK — 1 unresolved (F2)`; F2 needed the owner's word, given as D2.
+- Review 3 (required because D2 changed the intent): `Review: PASS (codex, base a7636d2; .build/builds/b-20261110-codex-inbox-and-goal-ste-5464/review.md)`.
