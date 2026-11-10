@@ -1,9 +1,9 @@
 build b-20261110-codex-inbox-and-goal-ste-5464
 brief a7636d2e3f3abe2e3e2cf0dd7116372675696153
-intent 3e07811d84ba
-candidate 0457a7f2b40c
+intent 6d55df8da039
+candidate 645b4f221ba7
 base a7636d2e3f3abe2e3e2cf0dd7116372675696153
 upstream -
-head da1de5a8c66b3c08a89e2c59f1e4f9e201fcf038
+head 9aa120d1bbcdda0b2961dc0a25ed64d4209e84b9
 verdict BLOCK
-report 073803ac4fe0efbe80aa9ef5a3307f5c8c0d615b
+report a599e3f55696dda42fd4fc127f1a4a784f9ad364

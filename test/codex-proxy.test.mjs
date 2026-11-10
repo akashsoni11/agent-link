@@ -445,3 +445,59 @@ test('native Codex proxy: goal — an active goal is steered without opt-in; pau
   assert.equal(store.message(third.id).state, 'delivered'); assert.equal(starts().length, 1); assert.equal(steers().length, steered);
   assert.doesNotMatch(starts()[0].params.input[0].text, /Delivered into your running turn/);
 });
+
+// Review F1 (second review): a thread/goal/get answer that arrives after a newer goal notification is stale and
+// must not win: a goal paused, completed or cleared while the lookup was in flight is not steered.
+test('native Codex proxy: goal — a late thread/goal/get answer never overrides a newer goal notification', async t => {
+  await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(resolve('.build/runtime/px-'));
+  const store = new Store(join(dir, 'mail.sqlite')); const router = new Router(store);
+  const upstream = createServer(); const wss = new WebSocketServer({ server: upstream });
+  let native; const calls = [], held = [];
+  const emit = (method, params) => native.send(JSON.stringify({ method, params }));
+  wss.on('connection', ws => {
+    native = ws;
+    ws.on('message', data => {
+      const m = JSON.parse(data.toString()); if (!m.method || m.id === undefined) return;
+      calls.push(m);
+      if (m.method === 'thread/goal/get') { held.push(m.id); return; } // answered later, by the test
+      let result = {};
+      if (m.method === 'thread/start') result = { thread: { id: 'late-thread', cwd: dir, cliVersion: '0.164.0', ephemeral: false } };
+      if (m.method === 'thread/read') result = { thread: { id: 'late-thread', status: { type: 'active' } } };
+      if (m.method === 'turn/steer') result = { turnId: m.params.expectedTurnId };
+      ws.send(JSON.stringify({ id: m.id, result }));
+    });
+  });
+  await new Promise(r => upstream.listen(join(dir, 'up.sock'), r));
+  const proxy = new Codex(store, router, join(dir, 'proxy.sock'), join(dir, 'up.sock'), () => {});
+  await proxy.start(); router.adapters.set('codex', proxy);
+  const client = new WebSocket(`ws+unix://${join(dir, 'proxy.sock')}:/`);
+  const received = []; client.on('message', data => received.push(JSON.parse(data.toString())));
+  await new Promise((r, j) => { client.once('open', r); client.once('error', j); });
+  t.after(async () => { client.terminate(); await proxy.close(); for (const c of wss.clients) c.terminate(); wss.close(); await new Promise(r => upstream.close(r)); store.close(); await rm(dir, { recursive: true }); });
+  client.send(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'late' } } }));
+  await until(() => received.find(m => m.id === 1));
+  client.send(JSON.stringify({ id: 2, method: 'thread/start', params: {} }));
+  const target = await until(() => store.endpoints().find(e => e.native === 'late-thread' && e.joined));
+  const sender = store.join({ native: 'other', name: 'other', harness: 'codex', cwd: dir, binding: 'other', seen: Date.now() });
+  emit('turn/started', { threadId: 'late-thread', turn: { id: 'late-turn', status: 'inProgress' } });
+  await until(() => store.endpoint(target.id).activity === 'busy');
+  const steers = () => calls.filter(m => m.method === 'turn/steer');
+  const newer = [
+    ['paused', () => emit('thread/goal/updated', { threadId: 'late-thread', goal: { threadId: 'late-thread', objective: 'x', status: 'paused' } })],
+    ['complete', () => emit('thread/goal/updated', { threadId: 'late-thread', goal: { threadId: 'late-thread', objective: 'x', status: 'complete' } })],
+    ['cleared', () => emit('thread/goal/cleared', { threadId: 'late-thread' })],
+  ];
+  for (const [label, notify] of newer) {
+    proxy.goals.clear(); // nothing heard: the probe looks the goal up
+    const m = router.send(sender.id, `late-${label}`, { to: target.id, kind: 'notification', body: label });
+    const tick = router.tick();
+    await until(() => held.length > 0);
+    notify(); await sleep(20); // the newer notification arrives while the lookup is in flight
+    native.send(JSON.stringify({ id: held.shift(), result: { goal: { threadId: 'late-thread', objective: 'x', status: 'active' } } })); // the stale answer
+    await tick; await router.tick();
+    assert.equal(store.message(m.id).state, 'queued', `${label}: a stale active answer does not steer`);
+    assert.equal(steers().length, 0, `${label}: no turn/steer`);
+    store.patch(m.id, { state: 'failed', reason: 'test cleanup' });
+  }
+});

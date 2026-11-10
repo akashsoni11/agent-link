@@ -289,10 +289,12 @@ export class Codex implements Adapter {
   private async goal(t: Tunnel, native: string) {
     const known = this.goals.get(native);
     if (known && Date.now() - known.at < GOAL_FRESH_MS) return;
+    // A goal notification that arrives while the lookup is in flight is newer than its answer, and wins.
+    const settle = (status: string | null) => { if (this.goals.get(native) === known) this.goals.set(native, { status, at: Date.now() }); };
     try {
       const { goal } = await t.call('thread/goal/get', { threadId: native }, 3000);
-      this.goals.set(native, { status: goal?.status ?? null, at: Date.now() });
-    } catch { this.goals.set(native, { status: null, at: Date.now() }); } // no goal surface, or no answer: not a goal thread
+      settle(goal?.status ?? null);
+    } catch { settle(null); } // no goal surface, or no answer: not a goal thread
   }
   async deliver(endpoint: Endpoint, message: Message, text: string): Promise<Delivery> {
     const t = [...this.tunnels].find(t => t.alive && t.current === endpoint.native);
