@@ -115,7 +115,7 @@ export function templates(projectRoot: string, stateDirectory: string): Record<s
   };
   return {
     'codex-mcp.toml': `# agent-link: add to ~/.codex/config.toml (owner action; agent-link never edits it).
-# Pre-approval applies to this server's own tools only (send, reply, list_agents, message_status).
+# Pre-approval applies to this server's own tools only (send, reply, list_agents, message_status, inbox).
 [mcp_servers.${codexServerName}]
 command = ${toml(node)}
 args = [${toml(dist('mcp.js'))}]

@@ -82,6 +82,7 @@ export async function startDaemon() {
           case 'send': return router.send(e.id, key, args);
           case 'reply': return router.reply(e.id, key, args.message_id, args.body);
           case 'message_status': return router.status(e.id, args.message_id);
+          case 'inbox': return router.inbox(e.id, key, args.limit);
           default: throw new Error('unknown tool');
         }
       }

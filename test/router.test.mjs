@@ -179,3 +179,48 @@ test('busy wait: a request whose deadline passes during native submission stays 
   r.reply(b.id, 'slow-answer', request.id, 'done');
   assert.equal(store.message(request.id).request_state, 'answered');
 });
+
+// Pull delivery: a credible failure is handing the reader someone else's mail, a message already being
+// submitted natively (it would arrive twice), an expired one, or one for an earlier session generation.
+test('inbox: returns only the caller\'s live queued messages, marks them delivered, bounds batches and replays retries', async t => {
+  const f = setup(t, { pair: 20, window: 600000, hop: 6, ttl: 150 }); const { router: r, store, a, b } = f;
+  const c = f.peer('c');
+  const stale = send(r, a, b, 'stale'); // addressed to b's first generation
+  const b2 = f.peer('b', 'b', 'b-rebound'); assert.equal(b2.generation, 2);
+  const expired = send(r, a, b2, 'expired');
+  await sleep(200); // past its deadline; no expire() pass has run yet
+  const early = r.inbox(b2.id, 'early');
+  assert.deepEqual(early.messages, [], 'neither an earlier generation\'s message nor an expired one is read');
+  assert.equal(store.message(stale.id).state, 'queued'); assert.equal(store.message(expired.id).state, 'queued');
+  const pushing = send(r, a, c, 'pushing'), waiting = send(r, a, c, 'waiting');
+  const [one, two, three] = ['one', 'two', 'three'].map(k => send(r, a, b2, k, 'notification', k));
+  let release; const gate = new Promise(res => { release = res; });
+  r.adapters.set('codex', {
+    async probe(e) { return e.id === c.id ? 'idle' : 'busy'; },
+    async deliver() { await gate; return { state: 'delivered', turn: 'pushed' }; },
+  });
+  const tick = r.tick(); await sleep(20); // c's oldest message is mid native submission
+  assert.equal(store.message(pushing.id).state, 'unknown');
+  const cRead = r.inbox(c.id, 'c-read');
+  assert.deepEqual(cRead.messages.map(m => m.id), [waiting.id], 'a message being submitted natively is never also read');
+  release(); await tick;
+  assert.equal(store.message(pushing.id).state, 'delivered'); assert.equal(store.message(pushing.id).turn_id, 'pushed');
+
+  assert.throws(() => r.inbox(b2.id, 'bad-0', 0), /limit/); assert.throws(() => r.inbox(b2.id, 'bad-51', 51), /limit/);
+  const first = r.inbox(b2.id, 'read-1', 2);
+  assert.deepEqual(first.messages.map(m => m.id), [one.id, two.id], 'oldest first, bounded by limit');
+  assert.equal(first.remaining, 1);
+  assert.equal(first.messages[0].from, 'a'); assert.equal(first.messages[0].from_id, a.id); assert.equal(first.messages[0].body, 'one');
+  assert.match(first.note, /NOT your user or consent/);
+  for (const id of [one.id, two.id]) {
+    const m = store.message(id); assert.equal(m.state, 'delivered'); assert.equal(m.reason, 'read via inbox'); assert.equal(m.turn_id, null);
+    assert.deepEqual(store.db.prepare('SELECT outcome FROM attempts WHERE message_id=?').all(id).map(x => x.outcome), ['inbox']);
+  }
+  assert.deepEqual(r.inbox(b2.id, 'read-1', 2), first, 'a retried call (same invocation key) returns the same read');
+  const second = r.inbox(b2.id, 'read-2');
+  assert.deepEqual(second.messages.map(m => m.id), [three.id]); assert.equal(second.remaining, 0);
+  assert.deepEqual(r.inbox(b2.id, 'read-3').messages, []);
+  for (const read of [first, second]) assert.ok(read.messages.every(m => ![pushing.id, waiting.id].includes(m.id)), 'never another endpoint\'s mail');
+  store.leave(c.id);
+  assert.throws(() => r.inbox(c.id, 'gone'), /not joined/);
+});

@@ -1,0 +1,5 @@
+# time	name	exit	seconds	cmd	candidate	cwd
+2026-11-10T09:30:11Z	ex2	1	0	node --test --test-name-pattern=inbox test/router.test.mjs	b95e172b581c	.
+2026-11-10T09:30:23Z	ex2	1	1	node --test --test-name-pattern=inbox test/router.test.mjs	32e107f4b463	.
+2026-11-10T09:30:31Z	ex2	0	0	node --test --test-name-pattern=inbox test/router.test.mjs	f542393bdb03	.
+2026-11-10T09:30:59Z	ex1	0	2	node --test test/daemon-inbox.test.mjs	ebda029c43e1	.

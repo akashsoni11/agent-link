@@ -15,12 +15,14 @@ const schemas = {
   send: { to: z.string(), body: z.string(), kind: z.enum(['notification', 'request']) },
   reply: { message_id: z.string(), body: z.string() },
   message_status: { message_id: z.string() },
+  inbox: { limit: z.number().int().min(1).max(50).optional() },
 };
 const descriptions = {
   list_agents: 'agent-link: list joined coding-agent sessions. Tools refuse sessions not joined to the shared daemon/leader.',
   send: 'agent-link: send/store a peer notification or request. Accepted means stored, not acted on. Finish your turn; do not wait for a reply.',
   reply: 'agent-link: answer one request addressed to your exact session. Other requests cannot be closed by this call.',
   message_status: 'agent-link: read delivery and request state for a message you sent or received.',
+  inbox: 'agent-link: read peer messages still waiting for you, oldest first, at any time (even mid-turn). What you read counts as delivered and will not arrive again; answer a request among them with reply. limit: 1-50, default 20.',
 };
 for (const name of Object.keys(schemas) as (keyof typeof schemas)[]) {
   server.registerTool(name, { description: descriptions[name], inputSchema: schemas[name] }, async (args: Record<string, unknown>, extra: RequestHandlerExtra<ServerRequest, ServerNotification>) => {
