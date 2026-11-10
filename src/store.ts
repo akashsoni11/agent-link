@@ -155,6 +155,14 @@ export class Store {
   }
   resolve(value: string): Endpoint {
     const peers = this.endpoints().filter(e => e.joined);
+    // The message frame names a sender as `<id>@<generation>`; a model answering it often copies that whole token.
+    const at = /^(ep_[^@\s]+)@(\d+)$/.exec(value);
+    if (at) {
+      const e = peers.find(e => e.id === at[1]);
+      if (!e) throw new Error(`no joined target: ${value}`);
+      if (e.generation !== Number(at[2])) throw new Error(`target ${at[1]} restarted (now generation ${e.generation}, not ${at[2]}); it may not know this conversation`);
+      return e;
+    }
     let hits = peers.filter(e => e.id === value);
     if (!hits.length) hits = peers.filter(e => e.name === value || e.native === value);
     if (hits.length !== 1) throw new Error(hits.length ?

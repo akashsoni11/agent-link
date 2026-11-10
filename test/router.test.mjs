@@ -224,3 +224,14 @@ test('inbox: returns only the caller\'s live queued messages, marks them deliver
   store.leave(c.id);
   assert.throws(() => r.inbox(c.id, 'gone'), /not joined/);
 });
+
+// The frame names the sender as `<id>@<generation>`; a live Codex copied that token as `to` and its answer was
+// refused as "no joined target". The current generation resolves; a restarted target is refused by name.
+test('identity: a target given as the frame\'s id@generation resolves only at its current generation', t => {
+  const f = setup(t); const { store, router: r, a, b } = f;
+  const sent = r.send(a.id, 'at-gen', { to: `${b.id}@${b.generation}`, body: 'ack', kind: 'notification' });
+  assert.equal(store.message(sent.id).to_id, b.id);
+  const b2 = f.peer('b', 'b', 'b-rebound'); assert.equal(b2.generation, 2);
+  assert.throws(() => r.send(a.id, 'old-gen', { to: `${b.id}@1`, body: 'ack', kind: 'notification' }), /restarted \(now generation 2, not 1\)/);
+  assert.throws(() => r.send(a.id, 'nobody', { to: 'ep_nobody@1', body: 'ack', kind: 'notification' }), /no joined target/);
+});

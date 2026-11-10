@@ -2,7 +2,7 @@
 **Build**: b-20261110-codex-inbox-and-goal-ste-5464
 **Format**: 1
 **Started**: 2026-11-10 · **Owner's words**: "yes please built this, and the steer functionality that you were mentioning have that as well, we will not turn off the daemon for now, since other sessions are running, but have the code in place," (this = "an inbox tool for Codex that lists its unread messages and marks them read, so they aren't pushed again later"; steer = "steer into the running turn for goal-mode threads")
-**Intent revision**: 1
+**Intent revision**: 2
 
 ## Goal
 A Codex (or Grok) session can call an agent-link `inbox` tool at any time, even mid-turn, to read the
@@ -21,6 +21,7 @@ the owner turning on `codex.steer`.
 4. Given a daemon started without `codex.steer`, when a peer sends to a busy Codex thread with an active goal, then the daemon delivers it with `turn/steer`; a busy thread with no goal is still not steered (the existing test). Check: `node --test test/daemon-steer.test.mjs`.
 5. Given the change, when the full suite runs, then everything passes, the frame's tool list, the MCP descriptions, the README and `skills/agent-link/SKILL.md` name `inbox`, and the watcher's comparison still accepts the admitted Codex versions with the goal surface now relied upon. Check: `npm run build && npm test` and `node scripts/compare-codex.mjs 0.165.0 0.167.0`.
 6. Given the real installed Codex 0.167 TUI joined through an isolated daemon with steering off, when its thread runs an active goal and a second real TUI sends it a tagged notification, then the message is delivered by `turn/steer` while the recipient is mid-turn and the recipient acks the tag. Check: `node scripts/live-goal-steer.mjs`.
+7. Given a message frame that names its sender as `<id>@<generation>`, when the receiver sends to that exact token, then it reaches the sender while that generation is current, and a restarted sender (newer generation) is refused with a reason saying it restarted. Check: `node --test --test-name-pattern='identity' test/router.test.mjs`. (added 2026-11-10: the first ex6 live run showed a real Codex copying `ep_…@1` from the frame as `to`, so its ack was refused as "no joined target"; acking a steered message is part of example 6)
 
 ## Constraints
 - Do not stop, restart or reconfigure the owner's running agent-link daemon (`pid 1457`), its state under `~/.local/state/agent-link`, or any live TUI attached to it: other sessions depend on it. The code takes effect on the owner's next restart; the Finish gives the command.
@@ -45,4 +46,5 @@ the owner turning on `codex.steer`.
 
 ## Working notes
 - Pre-existing work, never stage: `docs/suggestions/claude-subagent-codex.md` (untracked).
+- Live run 1 (`.build/live/goal-1794303387456`): /goal set the goal, the message was steered into the goal turn in 144 ms, the recipient also called `inbox` on its own; its ack to `ep_…@1` was refused → example 7. Run 2 passed.
 - Plan: Router.inbox(caller, limit) in a store transaction → daemon `tool` case `inbox` → MCP schema/description → frame tool line. Codex: tunnel `goal` {status, at}; event() updates it; probe() refreshes via thread/goal/get when busy; canSteer = (steering || goal active) && active turn && not refused.
