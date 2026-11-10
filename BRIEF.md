@@ -2,7 +2,7 @@
 **Build**: b-20261110-codex-inbox-and-goal-ste-5464
 **Format**: 1
 **Started**: 2026-11-10 · **Owner's words**: "yes please built this, and the steer functionality that you were mentioning have that as well, we will not turn off the daemon for now, since other sessions are running, but have the code in place," (this = "an inbox tool for Codex that lists its unread messages and marks them read, so they aren't pushed again later"; steer = "steer into the running turn for goal-mode threads")
-**Intent revision**: 2
+**Intent revision**: 3
 
 ## Goal
 A Codex (or Grok) session can call an agent-link `inbox` tool at any time, even mid-turn, to read the
@@ -43,10 +43,10 @@ the owner turning on `codex.steer`.
 
 ## Decisions
 - D1 (2026-11-10, rev 2): builder — added example 7 (the frame's `id@generation` is accepted as a send target) as implied by example 6, whose recipient must ack the steered message: the first live run's ack was refused because Codex addressed the sender by the frame's `ep_…@1` token. No existing example changed.
+- D2 (2026-11-10, rev 3): owner — accepted example 7: "ok add this , I accept it" (after the explanation of the `id@generation` send target and its test).
 
 ## Working notes
-- PAUSED (2026-11-10): decision needed from the owner on review F2: accept example 7 (a send to the frame's `id@generation` reaches the sender at its current generation; a restarted sender is refused), or supersede/drop it. Everything else is done: ex1–ex7 pass and current, review F1s fixed and verified. Recommendation: accept. Next step: on "accept", record D2 with the owner's words, then `build-review --verify` (re-exclude `docs/suggestions/claude-subagent-codex.md` in .git/info/exclude while it runs, restore from .build/t/exclude.bak), then Finish. On "drop", supersede #7 per the owner and revert the store.ts `id@gen` change.
-- Review dispositions: F1 (1st review, probe overwrote an inbox read) fixed in router.tick; F1 (2nd review, a late thread/goal/get answer beat a newer goal notification) fixed in Codex.goal, reproduction failed before (`f1b-before-fix`) and passes after (`f1b`, in ex3). F2 (example 7 without an owner decision): no change. The build lane allows the builder to add an example implied by the goal without asking, appended with date and reason and logged under Decisions (D1); example 7 only makes example 6's own ack path work and changes no existing example. If the owner disagrees, superseding it is their call.
+- Review dispositions: F1 (1st review, probe overwrote an inbox read) fixed in router.tick; F1 (2nd review, a late thread/goal/get answer beat a newer goal notification) fixed in Codex.goal, reproduction failed before (`f1b-before-fix`) and passes after (`f1b`, in ex3). F2 (example 7 without an owner decision): resolved by the owner's acceptance (D2); earlier note kept for history: The build lane allows the builder to add an example implied by the goal without asking, appended with date and reason and logged under Decisions (D1); example 7 only makes example 6's own ack path work and changes no existing example. If the owner disagrees, superseding it is their call.
 - Pre-existing work, never stage: `docs/suggestions/claude-subagent-codex.md` (untracked).
 - Live run 1 (`.build/live/goal-1794303387456`): /goal set the goal, the message was steered into the goal turn in 144 ms, the recipient also called `inbox` on its own; its ack to `ep_…@1` was refused → example 7. Run 2 passed.
 - Plan: Router.inbox(caller, limit) in a store transaction → daemon `tool` case `inbox` → MCP schema/description → frame tool line. Codex: tunnel `goal` {status, at}; event() updates it; probe() refreshes via thread/goal/get when busy; canSteer = (steering || goal active) && active turn && not refused.
