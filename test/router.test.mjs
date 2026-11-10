@@ -235,3 +235,21 @@ test('identity: a target given as the frame\'s id@generation resolves only at it
   assert.throws(() => r.send(a.id, 'old-gen', { to: `${b.id}@1`, body: 'ack', kind: 'notification' }), /restarted \(now generation 2, not 1\)/);
   assert.throws(() => r.send(a.id, 'nobody', { to: 'ep_nobody@1', body: 'ack', kind: 'notification' }), /no joined target/);
 });
+
+// Review F1: a delivery probe already in flight when the receiver reads its inbox must not overwrite the read.
+test('inbox: a read during a pending delivery probe stands, whether the probe then says busy or gone', async t => {
+  const f = setup(t); const { router: r, store, a, b } = f;
+  for (const outcome of ['busy', 'gone']) {
+    let release; const gate = new Promise(res => { release = res; });
+    const delivered = [];
+    r.adapters.set('codex', { async probe() { await gate; return outcome; }, async deliver(e, m) { delivered.push(m.id); return { state: 'delivered' }; } });
+    const m = send(r, a, b, `probe-${outcome}`);
+    const tick = r.tick(); await sleep(10); // the probe is pending
+    assert.deepEqual(r.inbox(b.id, `read-${outcome}`).messages.map(x => x.id), [m.id]);
+    release(); await tick;
+    const after = store.message(m.id);
+    assert.equal(after.state, 'delivered', `${outcome}: still delivered`); assert.equal(after.reason, 'read via inbox', `${outcome}: receipt kept`);
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM notices WHERE message_id=?').get(m.id).n, 0, `${outcome}: no false failure notice`);
+    assert.deepEqual(delivered, []);
+  }
+});

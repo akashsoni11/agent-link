@@ -42,7 +42,7 @@ the owner turning on `codex.steer`.
 - `inbox` returns at most 20 messages by default (cap 50), oldest first, to bound tool output (16 KiB each).
 
 ## Decisions
-- none
+- D1 (2026-11-10, rev 2): builder — added example 7 (the frame's `id@generation` is accepted as a send target) as implied by example 6, whose recipient must ack the steered message: the first live run's ack was refused because Codex addressed the sender by the frame's `ep_…@1` token. No existing example changed.
 
 ## Working notes
 - Pre-existing work, never stage: `docs/suggestions/claude-subagent-codex.md` (untracked).

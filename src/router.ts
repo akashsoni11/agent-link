@@ -248,6 +248,9 @@ export class Router {
         let attempt: string | undefined;
         try {
           const readiness = adapter.probe ? await adapter.probe(e) : 'idle';
+          // The probe was asynchronous: the receiver may have read this message with `inbox` (or a kill dropped it)
+          // meanwhile. Its new state stands; nothing below may overwrite it.
+          if (this.store.message(m.id).state !== 'queued') return;
           const steer = readiness === 'busy' && !!adapter.steer && !!adapter.canSteer?.(e);
           if (readiness === 'busy' && !steer) {
             this.store.patch(m.id, { reason: 'native busy; waiting for idle' });

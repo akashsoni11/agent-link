@@ -14,3 +14,12 @@
 2026-11-10T09:43:48Z	ex3	0	0	node --test --test-name-pattern=goal test/codex-proxy.test.mjs	7f028ddfacd8	.
 2026-11-10T09:43:48Z	ex4	0	3	node --test test/daemon-steer.test.mjs	7f028ddfacd8	.
 2026-11-10T09:43:56Z	ex5	0	80	bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test\ 2\>\&1\ \|\ tail\ -12\ \&\&\ AGENT_LINK_SURFACES=\$HOME/.local/state/agent-link/codex-surface\ node\ scripts/compare-codex.mjs\ 0.165.0\ 0.167.0\ \&\&\ grep\ -q\ \"inbox\ \(read\ waiting\ messages\ now\"\ dist/router.js\ \&\&\ grep\ -q\ \"inbox:\"\ dist/mcp.js\ \&\&\ grep\ -q\ \"\|\ \\\`inbox\\\`\"\ README.md\ \&\&\ grep\ -q\ \"MCP\ \\\`inbox\\\`\"\ skills/agent-link/SKILL.md\ \&\&\ echo\ DOCS-OK	7f028ddfacd8	.
+2026-11-10T09:48:38Z	f1-before-fix	1	0	node --test --test-name-pattern=pending\ delivery\ probe test/router.test.mjs	e3a7f6706645	.
+2026-11-10T09:48:45Z	f1	0	0	node --test --test-name-pattern=pending\ delivery\ probe test/router.test.mjs	645b4f221ba7	.
+2026-11-10T09:48:53Z	ex1	0	1	node --test test/daemon-inbox.test.mjs	645b4f221ba7	.
+2026-11-10T09:48:55Z	ex2	0	0	node --test --test-name-pattern=inbox test/router.test.mjs	645b4f221ba7	.
+2026-11-10T09:48:55Z	ex3	0	0	node --test --test-name-pattern=goal test/codex-proxy.test.mjs	645b4f221ba7	.
+2026-11-10T09:48:56Z	ex4	0	3	node --test test/daemon-steer.test.mjs	645b4f221ba7	.
+2026-11-10T09:48:58Z	ex7	0	0	node --test --test-name-pattern=identity test/router.test.mjs	645b4f221ba7	.
+2026-11-10T09:48:59Z	ex5	0	81	bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test\ 2\>\&1\ \|\ tail\ -12\ \&\&\ AGENT_LINK_SURFACES=\$HOME/.local/state/agent-link/codex-surface\ node\ scripts/compare-codex.mjs\ 0.165.0\ 0.167.0\ \&\&\ grep\ -q\ \"inbox\ \(read\ waiting\ messages\ now\"\ dist/router.js\ \&\&\ grep\ -q\ \"inbox:\"\ dist/mcp.js\ \&\&\ grep\ -q\ \"\|\ \\\`inbox\\\`\"\ README.md\ \&\&\ grep\ -q\ \"MCP\ \\\`inbox\\\`\"\ skills/agent-link/SKILL.md\ \&\&\ echo\ DOCS-OK	645b4f221ba7	.
+2026-11-10T09:50:20Z	ex6	0	46	node scripts/live-goal-steer.mjs	645b4f221ba7	.
