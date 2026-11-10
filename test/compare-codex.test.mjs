@@ -33,12 +33,12 @@ async function surface(root, version, unions) {
   await writeFile(join(dir, 'version.txt'), `codex-cli ${version}`);
 }
 
-async function compare(t, change) {
+async function compare(t, change, both = () => {}) {
   await mkdir('.build/runtime', { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(resolve('.build/runtime/cmp-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const after = base(); change(after);
-  await surface(dir, '9.0.0', base()); await surface(dir, '9.1.0', after);
+  const before = base(); both(before); const after = base(); both(after); change(after);
+  await surface(dir, '9.0.0', before); await surface(dir, '9.1.0', after);
   try {
     const out = execFileSync(process.execPath, [resolve('scripts/compare-codex.mjs'), '9.0.0', '9.1.0'], { cwd: dir, encoding: 'utf8',
       env: { ...process.env, AGENT_LINK_SURFACES: dir, CODEX_PACKAGES: join(dir, 'none') } });
@@ -72,4 +72,16 @@ test('compare-codex: ThreadItem keeps its rule (agentMessage relied upon, others
   assert.equal(r.code, 0, r.out); assert.match(r.out, /ThreadItem: unused variants imageGeneration/);
   r = await compare(t, u => { u.ThreadItem.oneOf[0] = variant('agentMessage', { content: str }); });
   assert.equal(r.code, 1, r.out); assert.match(r.out, /FAIL ThreadItem agentMessage variant changed/);
+});
+
+// Goal steering reads ThreadGoal.status === 'active'; a release that changes the goal surface must not be admitted silently.
+const goals = u => { u.ThreadGoalStatus = { type: 'string', enum: ['active', 'paused', 'complete'] };
+  u.ThreadGoal = { type: 'object', properties: { status: { $ref: '#/definitions/ThreadGoalStatus' }, threadId: str } }; };
+test('compare-codex: an unchanged goal surface passes; a changed goal status differs', async t => {
+  const same = await compare(t, () => {}, goals);
+  assert.equal(same.code, 0, same.out);
+  const changed = await compare(t, u => { u.ThreadGoalStatus = { type: 'string', enum: ['running', 'paused', 'complete'] }; }, goals);
+  assert.equal(changed.code, 1, changed.out); assert.match(changed.out, /FAIL ThreadGoalStatus changed or removed/);
+  const removed = await compare(t, u => { delete u.ThreadGoal; }, goals);
+  assert.equal(removed.code, 1, removed.out); assert.match(removed.out, /FAIL ThreadGoal changed or removed/);
 });

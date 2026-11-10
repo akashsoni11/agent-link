@@ -63,7 +63,7 @@ before installing; merge existing TOML sections rather than duplicating them.
 
 | Generated file | Owner's explicit action |
 |---|---|
-| `codex-mcp.toml` | Merge into `~/.codex/config.toml`. It runs `dist/mcp.js` with the chosen state and pre-approves only this server's `send`, `reply`, `list_agents`, `message_status` tools. Apply it before starting the shared Codex app-server; an already-running server may need an owner-managed restart. |
+| `codex-mcp.toml` | Merge into `~/.codex/config.toml`. It runs `dist/mcp.js` with the chosen state and pre-approves only this server's `send`, `reply`, `list_agents`, `message_status`, `inbox` tools. Apply it before starting the shared Codex app-server; an already-running server may need an owner-managed restart. |
 | `grok-config.toml` | Merge `[cli] use_leader = true` into `~/.grok/config.toml`. Review the Grok risk below first; the template does not remove a sandbox profile or change `permission_mode`. |
 | `agent-link-codex.zsh` | Source the reviewed file in an interactive zsh; optionally add its absolute `source` path to your own `~/.zshrc`. It defines `agent_link_codex` and `codex`. |
 | `superset-preset.json` | Optionally create a Superset split-pane script running `agent_link_codex`, as described in `docs/launcher.md`. The shell must source the launcher first. |
@@ -227,7 +227,7 @@ ln -s ~/.claude/skills/agent-link ~/.agents/skills/agent-link # Codex
 
 ## MCP tools, identity and delivery meaning
 
-Codex and Grok expose the official-SDK MCP server's four tools (the harness may prefix their names):
+Codex and Grok expose the official-SDK MCP server's five tools (the harness may prefix their names):
 
 | Tool | Arguments |
 |---|---|
@@ -235,6 +235,7 @@ Codex and Grok expose the official-SDK MCP server's four tools (the harness may 
 | `send` | `{ "to": "exact endpoint id or unambiguous name", "body": "text", "kind": "request" }` (`kind` can also be `notification`) |
 | `reply` | `{ "message_id": "original request id", "body": "answer" }` |
 | `message_status` | `{ "message_id": "id sent or received by this session" }` |
+| `inbox` | `{ "limit": 20 }` or `{}`: the caller's own waiting (queued) messages, oldest first, 1–50 per call |
 
 There is no caller-supplied `from` or identity-registration tool. Codex identity is read only from
 harness-set **top-level MCP `_meta`** (`x-codex-turn-metadata.thread_id`, `callId`, with consistency
@@ -250,7 +251,16 @@ joins an otherwise unjoined session. Working directory and display name are not 
   turn to end. A request's 10-minute answer deadline starts when it is delivered. With
   `"codex": { "steer": true }` a busy Codex thread instead receives the message inside its running
   turn (`turn/steer`); that turn's final answer is never forwarded, so steered requests need an
-  explicit `reply`. Native Claude/Pi scheduling still applies. No synthetic Claude `delivered`/approval-release control receipt is sent.
+  explicit `reply`. A busy Codex thread whose **goal is active** (`thread/goal/updated`, or the probe's
+  `thread/goal/get`) is steered the same way without the owner's opt-in: Codex starts each next goal
+  turn itself the moment one ends, so that thread is never idle and would otherwise never get its mail.
+  A paused, completed or cleared goal waits for idle as before.
+- `inbox` is pull delivery: a Codex/Grok session reads its own waiting messages at any time, even
+  mid-turn. Each message read is marked `delivered` (reason `read via inbox`, an `inbox` attempt in
+  `trace`) and is never pushed into the conversation afterwards; a request read this way stays open
+  for 10 minutes from the read and is answered with `reply`. A message whose native submission is in
+  flight is left to that submission. A retried call (same harness `callId`) returns the first read.
+  Native Claude/Pi scheduling still applies. No synthetic Claude `delivered`/approval-release control receipt is sent.
 - Requests correlate to exact endpoint generations and request/turn ids. Explicit replies close
   only their intended request; a clean, exactly attributed Codex/Grok turn can auto-forward one
   answer. Human-contaminated output is not auto-forwarded; notifications/answers owe no answer.

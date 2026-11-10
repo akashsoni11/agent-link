@@ -5,3 +5,4 @@
 2026-11-10T09:30:59Z	ex1	0	2	node --test test/daemon-inbox.test.mjs	ebda029c43e1	.
 2026-11-10T09:32:33Z	ex3	0	1	node --test --test-name-pattern=goal test/codex-proxy.test.mjs	718fc1b64479	.
 2026-11-10T09:32:44Z	ex4	0	3	node --test test/daemon-steer.test.mjs	ae86cd14ab09	.
+2026-11-10T09:33:52Z	ex5	0	80	bash -o pipefail -c npm\ run\ build\ \&\&\ npm\ test\ 2\>\&1\ \|\ tail\ -12\ \&\&\ AGENT_LINK_SURFACES=\$HOME/.local/state/agent-link/codex-surface\ node\ scripts/compare-codex.mjs\ 0.165.0\ 0.167.0\ \&\&\ grep\ -q\ \"inbox\ \(read\ waiting\ messages\ now\"\ dist/router.js\ \&\&\ grep\ -q\ \"inbox:\"\ dist/mcp.js\ \&\&\ grep\ -q\ \"\|\ \\\`inbox\\\`\"\ README.md\ \&\&\ grep\ -q\ \"MCP\ \\\`inbox\\\`\"\ skills/agent-link/SKILL.md\ \&\&\ echo\ DOCS-OK	6d0ee7432f7f	.

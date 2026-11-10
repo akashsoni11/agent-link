@@ -301,6 +301,14 @@ it is not what enforces permissions.
   message by `turn/steer` (`threadId`, `expectedTurnId`, `input` only). A steered turn's final answer
   is never auto-forwarded, for the steered request or for the request whose turn it joined. A turn that
   refuses the steer is not steered again; its messages wait for idle. Senders cannot request steering.
+  A busy thread whose own goal is `active` (owner, 2026-11-10) is steered without `codex.steer`: Codex
+  starts each next goal turn itself within milliseconds, so it is never idle. The goal status comes
+  from `thread/goal/updated`/`cleared` on the TUI's connection, or from `thread/goal/get` when the probe
+  finds the thread busy and has heard nothing for 30 s; an error there means no goal.
+- **Pull delivery (`inbox`, owner, 2026-11-10).** A Codex/Grok session can read its own queued messages
+  at any time with the `inbox` tool. The read is the delivery: those messages become `delivered`
+  (`read via inbox`) and are never pushed later. Messages in native submission are excluded, and the
+  read is stored under the call's invocation key so a retry cannot lose them.
 - **The native result is the truth.** agent-linkd may think a session is idle and the human types
   first. If `turn/start` or `session/prompt` reports busy, the message goes back in the queue.
 - **Accepted means stored.** `send` returns `accepted` once the message is written to the SQLite

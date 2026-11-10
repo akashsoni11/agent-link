@@ -87,6 +87,15 @@ for (const k of sinceRelease) if (a.v2[k] && (!b.v2[k] || !compatible(k, a.v2[k]
 for (const m of ['thread/backgroundTerminals/list', 'thread/backgroundTerminals/terminate'])
   if (a.client.includes(m) && !b.client.includes(m)) fail(`client request ${m} removed`);
 if (a.notifications.includes('serverRequest/resolved') && !b.notifications.includes('serverRequest/resolved')) fail('notification serverRequest/resolved removed');
+// src/codex.ts goal steering: a busy thread whose goal status is `active` is steered without opt-in. Read from
+// thread/goal/updated|cleared and thread/goal/get (threadId -> goal.status); where a release lacks them, an
+// error reads as "no goal".
+const goalSurface = ['ThreadGoal', 'ThreadGoalStatus', 'ThreadGoalGetParams', 'ThreadGoalGetResponse',
+  'ThreadGoalUpdatedNotification', 'ThreadGoalClearedNotification'];
+for (const k of goalSurface) if (a.v2[k] && (!b.v2[k] || !compatible(k, a.v2[k], b.v2[k]))) fail(`${k} changed or removed`);
+if (a.client.includes('thread/goal/get') && !b.client.includes('thread/goal/get')) fail('client request thread/goal/get removed');
+for (const m of ['thread/goal/updated', 'thread/goal/cleared'])
+  if (a.notifications.includes(m) && !b.notifications.includes(m)) fail(`notification ${m} removed`);
 if (additive.length) console.log('relied-upon, compatible', JSON.stringify(additive));
 for (const k of ['InitializeParams', 'InitializeResponse'])
   if (JSON.stringify(a.all[k]) !== JSON.stringify(b.all[k])) fail(`${k} changed`);
