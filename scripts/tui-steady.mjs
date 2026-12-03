@@ -1,8 +1,10 @@
 // A real Codex TUI through a freshly built, isolated agent-link proxy in front of the owner's running app-server.
-// Read-only: the TUI opens and idles (no prompt, no turn), the owner's launchd daemon and its proxy are untouched.
+// Default mode is read-only: the TUI opens and idles (no prompt, no turn); the owner's launchd daemon and its proxy are untouched.
 // Default: the TUI must stay up on ONE tunnel for 12 s without "Reconnecting"/"unavailable" screens.
 // --plugin-list: the plugin/list reply through the proxy must equal the direct reply in size.
-// --joins: additionally, the TUI's thread must join the network (not be refused, e.g. UNTESTED_VERSION).
+// --joins: additionally, the TUI's thread must join the network (not be refused, e.g. UNTESTED_VERSION). Codex TUIs
+//   open their thread on the first message, so this mode sends one short read-only message (one model turn on the
+//   owner's app-server) and archives that test thread afterwards, so it does not stay in the owner's Codex history.
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -42,6 +44,23 @@ async function pluginListBytes(socket) {
   });
 }
 
+// One JSON-RPC exchange with the owner's app-server (initialize, then each call in order).
+async function backendCalls(calls) {
+  const ws = new WebSocket(`ws+unix://${backend}:/`, { maxPayload: 0 });
+  const results = [];
+  return new Promise((resolve, reject) => {
+    const send = m => ws.send(JSON.stringify(m));
+    const next = () => { const c = calls[results.length]; if (!c) { ws.close(); resolve(results); } else send({ id: results.length, method: c.method, params: c.params }); };
+    ws.on('open', () => send({ id: 'i', method: 'initialize', params: { clientInfo: { name: 'agent-link-tui-steady', version: '0' }, capabilities: { experimentalApi: true } } }));
+    ws.on('message', data => {
+      const m = JSON.parse(data.toString());
+      if (m.id === 'i') { send({ method: 'initialized' }); next(); }
+      else if (m.id === results.length) { results.push(m); next(); }
+    });
+    ws.on('error', reject);
+  });
+}
+
 if (process.argv.includes('--plugin-list')) {
   const direct = await pluginListBytes(backend), proxied = await pluginListBytes(join(dir, 'proxy.sock'));
   console.log(JSON.stringify({ direct, proxied, mib: +(direct / 1048576).toFixed(2) }));
@@ -56,8 +75,14 @@ import os, pty, sys, select, struct, fcntl, termios, time
 pid, fd = pty.fork()
 if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
+srcs = [fd, 0]
 while True:
-    if select.select([fd], [], [], 0.2)[0]:
+    r = select.select(srcs, [], [], 0.2)[0]
+    if 0 in r:
+        k = os.read(0, 1024)
+        if k: os.write(fd, k)
+        else: srcs.remove(0)
+    if fd in r:
         try: d = os.read(fd, 65536)
         except OSError: break
         if not d: break
@@ -67,10 +92,18 @@ while True:
     if p: sys.exit(os.waitstatus_to_exitcode(st))
 `;
 const codex = existsSync(join(homedir(), '.local/bin/codex')) ? join(homedir(), '.local/bin/codex') : 'codex';
-// A pending Codex update otherwise holds the TUI on its update prompt before it connects (per-run override only).
-const tui = spawn('python3', ['-c', pty, codex, '-c', 'check_for_update_on_startup=false', '--remote', `unix://${join(dir, 'proxy.sock')}`, '-C', process.cwd()],
-  { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-let screen = '', exited = null; const tunnels = new Set();
+const joins = process.argv.includes('--joins');
+// Per-run overrides only: a pending Codex update holds the TUI on its update prompt before it connects. Over
+// --remote the hooks come from the owner's app-server, so a new or changed hook in the owner's hooks.json holds the
+// TUI on "Hooks need review" before it opens its thread; the check answers that dialog with Esc ("skip"), which
+// stores no trust decision.
+const first = joins ? ['--sandbox', 'read-only', '--ask-for-approval', 'never',
+  'This is an agent-link connection check. Reply with exactly OK. Do not run commands or call tools.'] : [];
+const tui = spawn('python3', ['-c', pty, codex, '-c', 'check_for_update_on_startup=false', '-c', 'features.hooks=false',
+  '--remote', `unix://${join(dir, 'proxy.sock')}`, '-C', process.cwd(), ...first],
+  { detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+const strip = text => text.replace(/\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '');
+let screen = '', exited = null, hooksDialog = false; const tunnels = new Set();
 tui.stdout.on('data', d => { screen += d.toString(); });
 tui.on('exit', code => { exited = code; });
 const end = Date.now() + 12_000;
@@ -78,20 +111,28 @@ let joined = [], refused = [];
 while (Date.now() < end && exited === null) {
   for (const t of proxy.tunnels) tunnels.add(t);
   joined = store.endpoints().filter(e => e.joined && e.harness === 'codex'); refused = store.candidates();
+  if (!hooksDialog && /new\s*or\s*changed/.test(strip(screen.slice(-8192)))) { hooksDialog = true; tui.stdin.write('\x1b'); }
   await sleep(50);
 }
 try { process.kill(-tui.pid, 'SIGHUP'); await sleep(500); process.kill(-tui.pid, 'SIGKILL'); } catch { /* already gone */ }
-const plain = screen.replace(/\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '');
+const plain = strip(screen);
 const result = { tunnels: tunnels.size, exitedEarly: exited, reconnecting: (plain.match(/Reconnecting\s*to\s*server/g) ?? []).length,
   unavailable: (plain.match(/conversation\s*is\s*(read-only\s*or\s*)?unavailable/g) ?? []).length, prompt: /Ask Codex/.test(plain),
-  joined: joined.map(e => e.native), refused: refused.map(c => `${c.code}: ${c.reason}`) };
+  joined: joined.map(e => e.native), refused: refused.map(c => `${c.code}: ${c.reason}`), hooksDialog };
 console.log(JSON.stringify(result));
+// The test thread (joined or refused) is archived before any assertion, so a failed check does not leave it behind.
+const threads = joins ? [...new Set([...result.joined, ...store.candidates().map(c => c.native)])].filter(Boolean) : [];
+const archived = threads.length ? await backendCalls(threads.map(threadId => ({ method: 'thread/archive', params: { threadId } }))) : [];
 assert.equal(result.exitedEarly, null, 'TUI exited before 12 s');
 assert.equal(result.tunnels, 1, 'TUI reconnected through the proxy');
 assert.equal(result.reconnecting + result.unavailable, 0, 'TUI showed reconnect/unavailable screens');
 assert.ok(result.prompt, 'TUI never showed its prompt');
-if (process.argv.includes('--joins')) {
+if (joins) {
+  for (const r of archived) assert.equal(r.error, undefined, `archiving the test thread failed: ${JSON.stringify(r.error)}`);
   assert.deepEqual(result.refused, [], 'the TUI thread was refused');
   assert.equal(result.joined.length, 1, 'the TUI thread did not join');
+  const [listed] = await backendCalls([{ method: 'thread/list', params: { archived: true, limit: 100 } }]);
+  assert.ok(listed.result?.data?.some(t => t.id === result.joined[0]), 'the test thread is not among archived threads');
+  console.log(JSON.stringify({ archived: threads }));
 }
 await done(0);
