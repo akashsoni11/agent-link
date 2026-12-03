@@ -2,7 +2,7 @@
 **Build**: b-20261203-codex-0169-0173-approval-6758
 **Format**: 1
 **Started**: 2026-12-03 · **Owner's words**: "yes option 1" — option 1 as offered: "Approve these versions by hand once … run the real checks myself on 0.169.0 and 0.173.0: a real Codex window connected through agent-link to your 0.169 daemon, which has to join and stay connected; the lifecycle check; the resume/fork check. If all of them pass, I'd add 0.169 and 0.173 to the hand-approved list in `src/admitted.ts` and write the evidence up in a findings doc. After that, the watcher compares new versions against 0.173.0." Asked first: "is there no other way, other than loosening the comparison script ?"
-**Intent revision**: 1
+**Intent revision**: 2
 
 ## Goal
 The owner's Codex sessions join agent-link again: Codex 0.169.x (the managed app-server daemon) and 0.173.x (the standalone CLI) are admitted by hand on live evidence, with `scripts/compare-codex.mjs` unchanged, and the watcher's next comparison uses 0.173.0 as its baseline.
@@ -11,13 +11,16 @@ The owner's Codex sessions join agent-link again: Codex 0.169.x (the managed app
 <!-- append-only: never edit or delete an example's text. Add new ones at the end with "(added <date>: why)".
      Superseding needs the owner's decision: append "(superseded by #N, <date>: <owner's reason>)" to the
      old one and add #N with "(replaces #M, <date>)". -->
-1. Given the owner's running 0.169.0 app-server daemon and the 0.173.0 standalone TUI, when a real Codex TUI connects through a freshly built agent-link proxy with no qualifying override, then its thread joins (no UNTESTED_VERSION candidate) and the TUI stays on one tunnel for 12 s without reconnect screens. Check: `node scripts/tui-steady.mjs --joins` (fails on the old gate: `ex1-before-fix`).
-2. Given an isolated app-server running the 0.169.0 binary, when the live lifecycle and resume/fork scripts run against real TUIs with no qualifying override, then both pass. Check: `node scripts/live-codex.mjs --lifecycle` and `--resume-fork` with 0.169.0 first on PATH.
-3. Given an isolated app-server running the 0.173.0 binary, when the live lifecycle and resume/fork scripts run against real TUIs with no qualifying override, then both pass. Check: same scripts with 0.173.0 first on PATH.
+1. Given the owner's running 0.169.0 app-server daemon and the 0.173.0 standalone TUI, when a real Codex TUI connects through a freshly built agent-link proxy with no qualifying override, then its thread joins (no UNTESTED_VERSION candidate) and the TUI stays on one tunnel for 12 s without reconnect screens. Check: `node scripts/tui-steady.mjs --joins` (fails on the old gate: `ex1-before-fix`). (superseded by #8, 2026-12-03: owner chose option A — idle TUIs no longer open a thread on any version; admit 0.173 on same-behavior-as-0.167.2 evidence)
+2. Given an isolated app-server running the 0.169.0 binary, when the live lifecycle and resume/fork scripts run against real TUIs with no qualifying override, then both pass. Check: `node scripts/live-codex.mjs --lifecycle` and `--resume-fork` with 0.169.0 first on PATH. (superseded by #9, 2026-12-03: owner chose option A — approve 0.173 only; 0.169 no longer runs, the daemon is 0.173.0)
+3. Given an isolated app-server running the 0.173.0 binary, when the live lifecycle and resume/fork scripts run against real TUIs with no qualifying override, then both pass. Check: same scripts with 0.173.0 first on PATH. (superseded by #8, 2026-12-03: owner chose option A — the live checks fail identically on admitted 0.167.2; they get fixed in a separate build)
 4. Given the 0.167.2, 0.169.0 and 0.173.0 surfaces, when `scripts/compare-codex.mjs` compares 0.167.2→0.169.0 and 0.169.0→0.173.0, then the only FAIL lines are the known ones (agentMessage variant changed: optional `moderation` added; server request `currentTime/read` removed; definition `WebSearchProvider` removed), and agent-link's sources reference none of `moderation`, `currentTime/read` or `WebSearchProvider`. Check: a script asserting the exact FAIL set plus `git grep`.
-5. Given the change, when the full suite runs, then 0.162.x–0.164.x, 0.169.x and 0.173.x threads join; 0.165.0 (without the admitted file), 0.168.0, 0.170.0–0.172.0 and 0.174.0 are refused UNTESTED_VERSION; the refusal text does not present 0.165–0.172 as admitted by the built-in list; and `hello.tested.codex` is `0.173.x`. Check: `npm run build && npm test`.
+5. Given the change, when the full suite runs, then 0.162.x–0.164.x, 0.169.x and 0.173.x threads join; 0.165.0 (without the admitted file), 0.168.0, 0.170.0–0.172.0 and 0.174.0 are refused UNTESTED_VERSION; the refusal text does not present 0.165–0.172 as admitted by the built-in list; and `hello.tested.codex` is `0.173.x`. Check: `npm run build && npm test`. (superseded by #9, 2026-12-03: owner chose option A — 0.169.x is not admitted)
 6. Given the change, when the watcher runs against the owner's installs, then it reports nothing to qualify, and the 0.169.0 and 0.173.0 surfaces are saved where it looks for baselines, so a later release compares against 0.173.0. Check: `node dist/codex-watch.js` against a copy of the state dir, plus `baselineFor` on the saved set. (verify: inspect)
 7. Given the approval, when the owner reads `docs/findings-2026-12-03-codex-0169-0173.md`, then it lists what changed, why each difference is unused by agent-link, the live evidence, and that the comparison rule is unchanged. (verify: inspect)
+
+8. Given the owner's 0.173.0 daemon and the 0.173.0 and admitted 0.167.2 binaries, when the steady TUI check (no --joins) and the live lifecycle and resume/fork scripts run on 0.173.0 with no qualifying override and on 0.167.2 (admitted as the watcher admits it), then the steady check passes, every live step 0.167.2 passes also passes on 0.173.0 (first TUI joins after its first message, request delivered, native approval waits, correlated answer delivered, closed TUI leaves), and both versions stop at the same step for the same cause (lifecycle: the busy agent reads the queued request through `inbox`; resume/fork: an idle `codex resume` never re-binds). Check: `ex8`. (replaces #1, #3, 2026-12-03)
+9. Given the change, when the full suite runs, then 0.162.x–0.164.x and 0.173.x threads join; 0.165.0 (without the admitted file), 0.168.0, 0.169.0, 0.170.0–0.172.0 and 0.174.0 are refused UNTESTED_VERSION with a reason that lists `0.162.x–0.164.x, 0.173.x` (not a 0.162–0.173 range); and `hello.tested.codex` is `0.173.x`. Check: `npm run build && npm test`. (replaces #2, #5, 2026-12-03)
 
 ## Constraints
 - `scripts/compare-codex.mjs` and its rules stay unchanged ("other than loosening the comparison script").
@@ -26,6 +29,8 @@ The owner's Codex sessions join agent-link again: Codex 0.169.x (the managed app
 - Authorized: save the 0.169.0 and 0.173.0 surfaces into `~/.local/state/agent-link/codex-surface` ("yes option 1"; option 1 stated the watcher then compares against 0.173.0, which needs that baseline saved).
 
 ## Exclusions
+- 0.169.x (owner chose option A, 2026-12-03: approve 0.173 only).
+- Fixing the live checks for lazy thread start and agent-pulled inbox reads (separate build, per option A).
 - 0.168.x, 0.170.x–0.172.x and later releases.
 - Grok versions.
 - Restarting the owner's agentlinkd so the running daemon picks up the new list.
