@@ -43,3 +43,15 @@ The owner's Codex sessions join agent-link again: Codex 0.169.x (the managed app
 - 0.168.0's steady check failed 7 times on 13 Nov with "TUI exited before 12 s" (prompt shown, exit 0); watch for it on 0.169.
 - `admittedRange` prints `BUILTIN[0]–BUILTIN.at(-1)`; with 0.169/0.173 added it would read "0.162.x–0.173.x". Group consecutive minors instead.
 - Plan: build dist → ex1-before-fix → ex2/ex3 live (with QUALIFY-free runs after the code change) → code + tests → ex1 → ex4–7 → save surfaces → review.
+
+### PAUSED 2026-12-03: owner decision needed (live checks fail, also on admitted 0.167.2)
+Facts (no code changed yet):
+- The owner's Codex daemon auto-updated to 0.173.0 at 10:04 (`app-server-daemon/current` → 0.173.0). 0.169.0 no longer runs anywhere; example 1's "running 0.169.0 daemon" no longer holds.
+- Idle TUIs no longer open a thread: a tap (scratch, transparent proxy to the daemon) shows 0.173.0, 0.169.0 and 0.167.2 TUIs sending only initialize/config/model/account/hooks calls for 15–25 s, no `thread/start`. On 11 Nov the idle 0.167.2 TUI joined (`codex-watch/runs/0.167.2-*/steady.log`). So `tui-steady --joins` (ex1) cannot pass for any version now: `ex1-before-fix` shows joined [] and refused [].
+- `explore-lifecycle-0173` (QUALIFY 0.173.0): first TUI joins, request delivered, native approval waits; FAILS at "busy holds": the second request is read by the busy agent itself via the MCP `inbox` tool (attempt outcome `inbox`) ~4 s after it arrives, while its shell call waits on approval. agent-link did not submit into the busy thread.
+- `control-lifecycle-01672` (admitted 0.167.2): FAILS identically (outcome `inbox`).
+- `explore-resume-fork-0173`: join, request, correlated answer, disconnect all pass; FAILS at `codex resume <thread>` with no prompt never re-binding (live-codex.mjs:83).
+- `control-resume-fork-01672`: FAILS identically.
+- So 0.173.0 behaves exactly like the admitted 0.167.2 on every live step; the failing steps fail for all versions (idle/resumed TUIs open threads lazily now; agents pull inbox mid-turn).
+Options: (A, recommended) admit 0.173.x on "same live behavior as admitted 0.167.2" evidence, then fix the live checks in a separate build; (B) fix the live checks first (start threads with a first prompt; treat an agent's own inbox read as not a busy submission), rerun on 0.173, then admit; (C) admit nothing.
+Next step: apply the owner's answer as an amendment (Decisions line; supersede ex1–3 if the owner says so) and continue.
