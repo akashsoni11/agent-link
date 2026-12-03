@@ -1,10 +1,9 @@
 build b-20261203-fix-codex-live-checks-7aa0
 brief c32a19f3d8711a26baf97bfc37db34bcc3913ee0
-intent 14203fdfbaa3
-candidate e4d0e1bf1fa3
+intent cd4783290703
+candidate ace3dd7e7697
 base c32a19f3d8711a26baf97bfc37db34bcc3913ee0
 upstream -
-head 710635acfc383759c99df0127d6c697bb584a7d9
-verdict BLOCK
-report 939a0b1761da96cdd257a52516292d42cdb5e43d
-verified 0eff151ed979f997d17dfb884fb8807d1b809328 BLOCK ace3dd7e7697 c353f2501e2eb23cd491dba79da27d08a2a83b2b
+head a22805a6df07bc9ecaa9d3d9e2030209a2e169e2
+verdict PASS
+report 6397b5e6cd414a1c74ab6b78f1a2a24e720b0ff7
