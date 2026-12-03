@@ -38,6 +38,11 @@ The Codex live checks (`scripts/tui-steady.mjs --joins`, `scripts/live-codex.mjs
 - D1 (2026-12-03, rev 2): builder — added example 7 (get past the untrusted-hook dialog without changing the owner's hook trust), implied by the goal; found that the dialog, not lazy thread start, blocks idle/resumed TUIs.
 
 ## Working notes
+### PAUSED 2026-12-03: owner decision on example 7 (review F1)
+`Review verify: BLOCK — 1 unresolved … ids: F1`; F2 verified fixed. All examples 1–7 pass and are current.
+Decision needed: does the owner accept example 7 (the live checks get past Codex's "Hooks need review" dialog without changing the owner's hook trust)?
+Options: (A, recommended) accept #7 → record D2 (owner), commit, rerun `build-review --verify`, Finish; (B) withdraw #7 → supersede it on the owner's word (the hooks handling stays in the scripts, since #1–#3 need it), then verify and Finish.
+Next step: apply the owner's answer as D2.
 - Review 1 dispositions:
   - F1 (example 7 added by the builder): kept, not superseded or weakened. The lane allows appending an example the goal implies, with date and reason, recorded under Decisions (D1). #7 only adds a requirement (the checks must get past the hooks dialog without changing the owner's hook trust), which the goal ("the live checks pass again on today's Codex") already demands on this machine. If the reviewer still requires the owner's word, ask the owner to accept #7.
   - F2 (refused test thread never archived): fixed. `tui-steady.mjs` now collects every thread id it sees (joined or refused) during the run, and archives those, instead of reading refusals after the disconnect cleared them.
