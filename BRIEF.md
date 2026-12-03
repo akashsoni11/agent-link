@@ -2,7 +2,7 @@
 **Build**: b-20261203-fix-codex-live-checks-7aa0
 **Format**: 1
 **Started**: 2026-12-03 · **Owner's words**: "okay, can you do the "Fix the live checks"" — referring to: "Fix the live checks so they work with Codex's new behavior: sessions that open their conversation only on the first message, and agents that read their own inbox while waiting on you. Until that's done, the watcher can't approve the next Codex release by itself." Earlier option B wording the owner saw: "give each session a first message, and don't count an agent reading its own inbox as agent-link pushing into a busy session".
-**Intent revision**: 2
+**Intent revision**: 3
 
 ## Goal
 The Codex live checks (`scripts/tui-steady.mjs --joins`, `scripts/live-codex.mjs --lifecycle` and `--resume-fork`) pass again on today's Codex, so the watcher can approve the next Codex release by itself. Sessions get a first message so their thread opens, and an agent reading its own inbox while busy is not counted as agent-link pushing into a busy session; agent-link pushing into a busy session still fails the check.
@@ -24,6 +24,7 @@ The Codex live checks (`scripts/tui-steady.mjs --joins`, `scripts/live-codex.mjs
 - The watcher's steps and admission rules (`src/codex-watch.ts`) stay as they are; only the live scripts change.
 - Do not touch the owner's running agent-link daemon. The steady check may run one short read-only turn on the owner's Codex daemon (as the watcher's live checks already run real turns) and must archive the thread it created.
 
+- Authorized: push the finished build to origin ("yes push it", 2026-12-03).
 ## Exclusions
 - Grok version approval.
 - Changing how agent-link delivers to busy sessions (only the checks change).
@@ -36,13 +37,14 @@ The Codex live checks (`scripts/tui-steady.mjs --joins`, `scripts/live-codex.mjs
 <!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
      "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
 - D1 (2026-12-03, rev 2): builder — added example 7 (get past the untrusted-hook dialog without changing the owner's hook trust), implied by the goal; found that the dialog, not lazy thread start, blocks idle/resumed TUIs.
+- D2 (2026-12-03, rev 3): owner — "yes push it", answering the paused question whose recommended option was "accept example 7": example 7 accepted (resolves review F1); pushing to origin authorized.
 
 ## Working notes
 ### PAUSED 2026-12-03: owner decision on example 7 (review F1)
 `Review verify: BLOCK — 1 unresolved … ids: F1`; F2 verified fixed. All examples 1–7 pass and are current.
 Decision needed: does the owner accept example 7 (the live checks get past Codex's "Hooks need review" dialog without changing the owner's hook trust)?
 Options: (A, recommended) accept #7 → record D2 (owner), commit, rerun `build-review --verify`, Finish; (B) withdraw #7 → supersede it on the owner's word (the hooks handling stays in the scripts, since #1–#3 need it), then verify and Finish.
-Next step: apply the owner's answer as D2.
+Next step: apply the owner's answer as D2. → Applied 2026-12-03: D2 (owner accepted #7, authorized push). Full review next (intent changed).
 - Review 1 dispositions:
   - F1 (example 7 added by the builder): kept, not superseded or weakened. The lane allows appending an example the goal implies, with date and reason, recorded under Decisions (D1). #7 only adds a requirement (the checks must get past the hooks dialog without changing the owner's hook trust), which the goal ("the live checks pass again on today's Codex") already demands on this machine. If the reviewer still requires the owner's word, ask the owner to accept #7.
   - F2 (refused test thread never archived): fixed. `tui-steady.mjs` now collects every thread id it sees (joined or refused) during the run, and archives those, instead of reading refusals after the disconnect cleared them.
