@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { call } from '../dist/ipc.js';
+import { judgeBusyHold } from './live-judge.mjs';
 const lifecycle = process.argv.includes('--lifecycle'), resumeFork = process.argv.includes('--resume-fork');
 // An exact already-trusted folder avoids answering/persisting a folder-trust prompt.
 const nativeCwd = resumeFork ? join(homedir(), 'Projects') : process.cwd();
@@ -25,6 +26,8 @@ const server = spawn('codex', ['app-server', '--listen', `unix://${backend}`,
   '-c', `mcp_servers.agent-link.args=${JSON.stringify([resolve('dist/mcp.js')])}`,
   '-c', `mcp_servers.agent-link.env.AGENT_LINK_STATE=${JSON.stringify(state)}`,
   '-c', 'mcp_servers.agent-link.default_tools_approval_mode="approve"',
+  // The owner's own Codex hooks (memac, Superset notify) are not under test and must not run for test sessions.
+  '-c', 'features.hooks=false',
   // Approvals go to the human here even when the owner's config routes them to Codex's auto_review subagent.
   ...(lifecycle ? ['-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"', '-c', 'approvals_reviewer="user"'] : [])], { cwd: nativeCwd, env, stdio: ['ignore', fd, fd] });
 const daemon = spawn(process.execPath, ['dist/daemon.js'], { env, stdio: ['ignore', fd, fd] });
@@ -41,9 +44,10 @@ async function until(fn, timeout = 120000) {
   throw new Error(`timed out: ${last ?? 'condition not reached'}`);
 }
 // The update check is off per run: a pending Codex update holds the TUI on its update prompt before it connects.
+// Hooks are off per run too: a new or changed hook in the owner's hooks.json holds the TUI on "Hooks need review".
 function pane(prompt, subcommand = '', thread = '') {
   const result = cli('terminals', 'create', '--local', '--workspace', workspace, '--cwd', nativeCwd,
-    '--command', `exec codex ${subcommand} -c check_for_update_on_startup=false --remote ${quote(`unix://${proxy}`)} ${resumeFork ? `-C ${quote(nativeCwd)} ` : ''}${lifecycle ? `--ask-for-approval on-request --sandbox read-only -c ${quote('approvals_reviewer="user"')} ` : ''}${thread ? quote(thread) + ' ' : ''}${prompt ? quote(prompt) : ''}`);
+    '--command', `exec codex ${subcommand} -c check_for_update_on_startup=false -c features.hooks=false --remote ${quote(`unix://${proxy}`)} ${resumeFork ? `-C ${quote(nativeCwd)} ` : ''}${lifecycle ? `--ask-for-approval on-request --sandbox read-only -c ${quote('approvals_reviewer="user"')} ` : ''}${thread ? quote(thread) + ' ' : ''}${prompt ? quote(prompt) : ''}`);
   const id = result.terminalId ?? result.id; assert.ok(id); panes.push(id); return id;
 }
 try {
@@ -64,10 +68,12 @@ try {
     record('real-native-approval-waits', approval);
     waiting = await until(async () => (await call(tools, { method: 'trace' })).find(m => m.kind === 'request' && m.body.includes(`${tag}_AFTER_APPROVAL`)));
     await sleep(3500);
+    // agent-link must not push into the busy recipient. Codex agents may read their own queue through the MCP
+    // inbox tool mid-turn (seen on 0.167.2 and 0.173.0, 2026-12-03); that read is the agent's choice, not a push.
     const queued = await call(tools, { method: 'trace', id: waiting.id });
-    assert.equal(queued.message.state, 'queued'); assert.equal(queued.attempts.length, 0);
+    const hold = judgeBusyHold(queued); assert.ok(hold.ok, hold.reason);
     assert.equal((await call(tools, { method: 'trace', id: request.id })).message.request_state, 'open');
-    record('busy-holds-without-submission', queued);
+    record('busy-holds-without-submission', { path: hold.path, ...queued });
   } else {
     const answer = await until(async () => (await call(tools, { method: 'trace' })).find(m => m.in_reply_to === request.id && m.body.includes(tag) && m.state === 'delivered'), 240000);
     record('delivered-answer', answer);
@@ -79,25 +85,38 @@ try {
   await until(async () => !(await call(tools, { method: 'list' })).some(e => e.id === one.id), 10000);
   record('closed-tui-left', { endpoint: one.id });
   if (resumeFork) {
-    const resumed = pane('', 'resume', one.native);
+    // Codex TUIs open (or resume) their thread on the first message, so each one gets a short first message.
+    const resumed = pane('This is a resumed test session. Reply READY. Do not write files or call tools.', 'resume', one.native);
     const rebound = await until(async () => (await call(tools, { method: 'list' })).find(e => e.native === one.native));
     assert.equal(rebound.id, one.id); assert.ok(rebound.generation > one.generation); assert.equal(rebound.cwd, nativeCwd);
     record('native-resume', rebound);
     cli('terminals', 'close', '--local', '--workspace', workspace, '--terminal', resumed); panes.splice(panes.indexOf(resumed), 1);
     await until(async () => !(await call(tools, { method: 'list' })).some(e => e.id === one.id), 10000);
     const before = new Set((await call(tools, { method: 'list' })).map(e => e.native));
-    const forked = pane('', 'fork', one.native);
+    const forked = pane('This is a forked test session. Reply READY. Do not write files or call tools.', 'fork', one.native);
     const fork = await until(async () => (await call(tools, { method: 'list' })).find(e => e.harness === 'codex' && !before.has(e.native)));
     assert.notEqual(fork.native, one.native); assert.equal(fork.cwd, nativeCwd);
     record('native-fork', fork);
     for (const [name, id] of [['fork', forked]]) writeFileSync(join(state, `screen-${name}.json`), JSON.stringify(cli('terminals', 'read', '--local', '--workspace', workspace, '--terminal', id, '--max-lines', '120'), null, 2));
   }
   if (waiting) {
-    await until(async () => (await call(tools, { method: 'trace', id: waiting.id })).message.state === 'failed');
+    // Still queued when the TUI closed: it fails with the binding. Read via inbox: it stays delivered. Either way,
+    // agent-link never pushed into the recipient, and nobody answered the approval-blocked request automatically.
+    const final = await until(async () => {
+      const t = await call(tools, { method: 'trace', id: waiting.id });
+      return (t.message.state === 'failed' || t.message.reason === 'read via inbox') && t;
+    });
+    const hold = judgeBusyHold(final.message.state === 'failed' ? { ...final, message: { ...final.message, state: 'queued' } } : final);
+    assert.ok(hold.ok, hold.reason);
     assert.equal((await call(tools, { method: 'trace' })).filter(m => m.in_reply_to === request.id).length, 0);
+    record('queued-request-end', { path: hold.path, state: final.message.state });
   }
-  record('PASS', { contract: lifecycle ? 'Real native approval reached the visible TUI, no consent was supplied, another peer request stayed queued without an attempt, and closing the TUI revoked its exact binding without an automatic answer' : 'real Codex MCP -> exact peer TUI -> correlated answer -> sending TUI; visible disconnect removes membership' });
-} catch (error) { record('FAIL', String(error)); throw error; }
+  record('PASS', { contract: lifecycle ? 'Real native approval reached the visible TUI, no consent was supplied, agent-link never pushed another peer request into the busy TUI (it stayed queued or the agent read it via inbox), and closing the TUI revoked its exact binding without an automatic answer' : 'real Codex MCP -> exact peer TUI -> correlated answer -> sending TUI; visible disconnect removes membership' });
+} catch (error) {
+  // The open panes' screens say why a step never happened (a prompt, a picker, an error).
+  for (const [i, id] of panes.entries()) { try { writeFileSync(join(state, `screen-fail-${i}.json`), JSON.stringify(cli('terminals', 'read', '--local', '--workspace', workspace, '--terminal', id, '--max-lines', '120'), null, 2)); } catch { /* pane gone */ } }
+  record('FAIL', String(error)); throw error;
+}
 finally {
   for (const id of panes) { try { cli('terminals', 'close', '--local', '--workspace', workspace, '--terminal', id); } catch {} }
   daemon.kill('SIGTERM'); server.kill('SIGTERM'); closeSync(fd);
