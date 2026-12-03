@@ -115,46 +115,52 @@ async function scripted(t) {
   return f;
 }
 
-test('native Codex proxy: version gate admits tested 0.162.x–0.164.x only', async t => {
+test('native Codex proxy: version gate admits tested 0.162.x–0.164.x and 0.173.x only', async t => {
   const f = await scripted(t);
-  for (const [native, version, joins] of [['v162', '0.162.1', true], ['v163', '0.163.0', true], ['v164', '0.164.0', true], ['v165', '0.165.0', false], ['v161', '0.161.0', false]]) {
+  const cases = [['v162', '0.162.1', true], ['v163', '0.163.0', true], ['v164', '0.164.0', true], ['v1730', '0.173.0', true], ['v1734', '0.173.4', true],
+    ['v165', '0.165.0', false], ['v161', '0.161.0', false], ['v168', '0.168.0', false], ['v169', '0.169.0', false], ['v170', '0.170.0', false],
+    ['v171', '0.171.0', false], ['v172', '0.172.0', false], ['v174', '0.174.0', false]];
+  for (const [native, version, joins] of cases) {
     const tui = await f.tui(); await tui.rpc('initialize', { clientInfo: { name: native } });
     f.replies.push(f.thread(native, version, { ephemeral: false })); await tui.rpc('thread/start');
     if (joins) await until(() => f.store.endpoints().find(e => e.native === native && e.joined));
     else {
       const c = await until(() => f.store.candidates().find(c => c.native === native));
       assert.equal(c.code, 'UNTESTED_VERSION'); assert.match(c.reason, new RegExp(version.replaceAll('.', '\\.')));
-      assert.match(c.reason, /0\.162\.x–0\.164\.x/);
+      // The admitted minors are listed with their gap; 0.165–0.172 never read as admitted.
+      assert.match(c.reason, /0\.162\.x–0\.164\.x, 0\.173\.x range/); assert.doesNotMatch(c.reason, /0\.162\.x–0\.173/);
       assert.equal(f.store.endpoints().some(e => e.native === native), false);
     }
   }
+  process.env.AGENT_LINK_STATE = f.dir; t.after(() => { delete process.env.AGENT_LINK_STATE; });
+  assert.equal(ownerRead(f.store, f.router, { method: 'hello' }).tested.codex, '0.173.x');
 });
 
 // The watcher admits a release by writing the allowlist; the running proxy picks it up without a restart.
 test('native Codex proxy: allowlist admission joins an open refused session without reconnecting', async t => {
   const f = await scripted(t);
   const tui = await f.tui(); await tui.rpc('initialize', { clientInfo: { name: 'allowlist' } });
-  f.replies.push(f.thread('v165', '0.165.0', { ephemeral: false, status: { type: 'idle' } })); await tui.rpc('thread/start');
-  const c = await until(() => f.store.candidates().find(c => c.native === 'v165'));
+  f.replies.push(f.thread('v174', '0.174.0', { ephemeral: false, status: { type: 'idle' } })); await tui.rpc('thread/start');
+  const c = await until(() => f.store.candidates().find(c => c.native === 'v174'));
   assert.equal(c.code, 'UNTESTED_VERSION'); assert.match(c.reason, /0\.162\.x–0\.164\.x/);
   const tunnel = [...f.proxy.tunnels][0];
-  await writeFile(join(f.dir, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.165.0', admitted_at: new Date().toISOString(), evidence: 'test' }] }));
-  const joined = await longUntil(() => f.store.endpoints().find(e => e.native === 'v165' && e.joined));
+  await writeFile(join(f.dir, 'codex-admitted.json'), JSON.stringify({ versions: [{ version: '0.174.0', admitted_at: new Date().toISOString(), evidence: 'test' }] }));
+  const joined = await longUntil(() => f.store.endpoints().find(e => e.native === 'v174' && e.joined));
   assert.equal([...f.proxy.tunnels][0], tunnel, 'the same tunnel joined; no reconnect');
   assert.equal(f.proxy.tunnels.size, 1); assert.equal(joined.activity, 'unknown');
-  assert.equal(f.store.candidates().some(c => c.native === 'v165'), false);
+  assert.equal(f.store.candidates().some(c => c.native === 'v174'), false);
   process.env.AGENT_LINK_STATE = f.dir; t.after(() => { delete process.env.AGENT_LINK_STATE; });
-  assert.equal(ownerRead(f.store, f.router, { method: 'hello' }).tested.codex, '0.165.0');
+  assert.equal(ownerRead(f.store, f.router, { method: 'hello' }).tested.codex, '0.174.0');
   // Exact admission: a different patch is still refused, and its reason lists what is admitted.
   const other = await f.tui(); await other.rpc('initialize', { clientInfo: { name: 'patch' } });
-  f.replies.push(f.thread('v1651', '0.165.1', { ephemeral: false })); await other.rpc('thread/start');
-  const refused = await until(() => f.store.candidates().find(c => c.native === 'v1651'));
-  assert.equal(refused.code, 'UNTESTED_VERSION'); assert.match(refused.reason, /0\.162\.x–0\.164\.x, 0\.165\.0/);
+  f.replies.push(f.thread('v1741', '0.174.1', { ephemeral: false })); await other.rpc('thread/start');
+  const refused = await until(() => f.store.candidates().find(c => c.native === 'v1741'));
+  assert.equal(refused.code, 'UNTESTED_VERSION'); assert.match(refused.reason, /0\.162\.x–0\.164\.x, 0\.173\.x, 0\.174\.0 range/);
   // A malformed allowlist admits nothing extra and does not drop who already joined.
   await writeFile(join(f.dir, 'codex-admitted.json'), '{not json');
   await sleep(2500); f.proxy.readmit();
-  assert.ok(f.store.endpoints().find(e => e.native === 'v165' && e.joined));
-  assert.equal(f.store.endpoints().some(e => e.native === 'v1651'), false);
+  assert.ok(f.store.endpoints().find(e => e.native === 'v174' && e.joined));
+  assert.equal(f.store.endpoints().some(e => e.native === 'v1741'), false);
 });
 
 test('native Codex proxy: helper threads keep the refusal reason and never unbind a joined thread', async t => {

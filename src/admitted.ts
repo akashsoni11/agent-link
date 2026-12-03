@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Codex releases admitted by hand on schema, launcher and live evidence (docs/findings-*-codex-*.md). */
-export const BUILTIN_CODEX = ['0.162.x', '0.163.x', '0.164.x'];
+/** Codex releases admitted by hand on schema, launcher and live evidence (docs/findings-*-codex-*.md).
+ * 0.173.x: admitted on evidence that it behaves like the watcher-admitted 0.167.2 in every live step
+ * (docs/findings-2026-12-03-codex-0169-0173.md). */
+export const BUILTIN_CODEX = ['0.162.x', '0.163.x', '0.164.x', '0.173.x'];
 /** Exact releases the watcher (src/codex-watch.ts) admitted on the same evidence. */
 export type Admission = { version: string; admitted_at: string; evidence: string };
 export const admittedFile = (state: string) => join(state, 'codex-admitted.json');
@@ -29,6 +31,15 @@ export const compareVersions = (a: string, b: string) => {
 /** The newest admitted release, one pattern as Loadout's SetupChecks matches it. */
 export const testedCodex = (extra: Admission[]) =>
   [...BUILTIN_CODEX, ...extra.map(a => a.version)].sort(compareVersions).at(-1)!;
-/** The refusal names the full admitted set so the owner sees what would join. */
-export const admittedRange = (extra: Admission[]) =>
-  [`${BUILTIN_CODEX[0]}–${BUILTIN_CODEX.at(-1)}`, ...extra.map(a => a.version).sort(compareVersions)].join(', ');
+/** The refusal names the full admitted set so the owner sees what would join. Built-in minors that follow each
+ * other print as one range ("0.162.x–0.164.x"); a gap starts a new entry, so no unadmitted minor looks admitted. */
+export const admittedRange = (extra: Admission[]) => {
+  const runs: string[][] = [];
+  for (const p of [...BUILTIN_CODEX].sort(compareVersions)) {
+    const last = runs.at(-1)?.at(-1);
+    if (last && parts(last)[0] === parts(p)[0] && parts(p)[1] === parts(last)[1] + 1) runs.at(-1)!.push(p); else runs.push([p]);
+  }
+  const entries = [...runs.map(r => ({ from: r[0], label: r.length > 1 ? `${r[0]}–${r.at(-1)}` : r[0] })),
+    ...extra.map(a => ({ from: a.version, label: a.version }))];
+  return entries.sort((a, b) => compareVersions(a.from, b.from)).map(e => e.label).join(', ');
+};
