@@ -38,6 +38,9 @@ The Codex live checks (`scripts/tui-steady.mjs --joins`, `scripts/live-codex.mjs
 - D1 (2026-12-03, rev 2): builder — added example 7 (get past the untrusted-hook dialog without changing the owner's hook trust), implied by the goal; found that the dialog, not lazy thread start, blocks idle/resumed TUIs.
 
 ## Working notes
+- Review 1 dispositions:
+  - F1 (example 7 added by the builder): kept, not superseded or weakened. The lane allows appending an example the goal implies, with date and reason, recorded under Decisions (D1). #7 only adds a requirement (the checks must get past the hooks dialog without changing the owner's hook trust), which the goal ("the live checks pass again on today's Codex") already demands on this machine. If the reviewer still requires the owner's word, ask the owner to accept #7.
+  - F2 (refused test thread never archived): fixed. `tui-steady.mjs` now collects every thread id it sees (joined or refused) during the run, and archives those, instead of reading refusals after the disconnect cleared them.
 - Pre-existing, never stage: `docs/suggestions/claude-subagent-codex.md` (untracked). For checks and review, hide it via `.git/info/exclude` (on its own line; backup at `.build/t/exclude.orig`), restore after Finish.
 - Evidence of the failures: `.build/builds/b-20261203-codex-0169-0173-approval-6758/` (ex8 log), `docs/findings-2026-12-03-codex-0169-0173.md`.
 - FINDING 2026-12-03: idle TUIs do open their thread at once (tap: Esc on the dialog → `thread/start` within 40 ms). What stopped them, and the resumed TUI, is "Hooks need review": `PermissionRequest:0:0` in `~/.codex/hooks.json` (modified Dec 1) has no `trusted_hash` in `[hooks.state]`. `-c features.hooks=false` works for an isolated app-server, but not over `--remote` to the owner's daemon (hooks come from the server). The findings doc of the previous build says "lazy thread start": correct it in this build.

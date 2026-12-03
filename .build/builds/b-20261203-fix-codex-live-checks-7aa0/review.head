@@ -1,0 +1,9 @@
+build b-20261203-fix-codex-live-checks-7aa0
+brief c32a19f3d8711a26baf97bfc37db34bcc3913ee0
+intent 14203fdfbaa3
+candidate e4d0e1bf1fa3
+base c32a19f3d8711a26baf97bfc37db34bcc3913ee0
+upstream -
+head 710635acfc383759c99df0127d6c697bb584a7d9
+verdict BLOCK
+report 939a0b1761da96cdd257a52516292d42cdb5e43d

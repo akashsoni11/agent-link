@@ -107,10 +107,12 @@ let screen = '', exited = null, hooksDialog = false; const tunnels = new Set();
 tui.stdout.on('data', d => { screen += d.toString(); });
 tui.on('exit', code => { exited = code; });
 const end = Date.now() + 12_000;
-let joined = [], refused = [];
+// Every thread seen, joined or refused: a refusal is cleared from the store when the TUI disconnects.
+let joined = [], refused = []; const seen = new Set();
 while (Date.now() < end && exited === null) {
   for (const t of proxy.tunnels) tunnels.add(t);
   joined = store.endpoints().filter(e => e.joined && e.harness === 'codex'); refused = store.candidates();
+  for (const t of [...joined, ...refused]) if (t.native) seen.add(t.native);
   // Esc right as the dialog draws races the TUI's terminal setup ("timed out discarding buffered terminal input",
   // then exit 0); a short settle avoids that.
   if (!hooksDialog && /new\s*or\s*changed/.test(strip(screen.slice(-8192)))) { hooksDialog = true; setTimeout(() => tui.stdin.write('\x1b'), 1500); }
@@ -123,7 +125,7 @@ const result = { tunnels: tunnels.size, exitedEarly: exited, reconnecting: (plai
   joined: joined.map(e => e.native), refused: refused.map(c => `${c.code}: ${c.reason}`), hooksDialog };
 console.log(JSON.stringify(result));
 // The test thread (joined or refused) is archived before any assertion, so a failed check does not leave it behind.
-const threads = joins ? [...new Set([...result.joined, ...store.candidates().map(c => c.native)])].filter(Boolean) : [];
+const threads = joins ? [...seen] : [];
 const archived = threads.length ? await backendCalls(threads.map(threadId => ({ method: 'thread/archive', params: { threadId } }))) : [];
 // A failed run prints the end of the TUI's screen: it says what the TUI was showing (a dialog, an error).
 process.on('uncaughtException', e => { console.error(`screen tail: ${plain.replace(/\s+/g, ' ').slice(-1500)}`); console.error(e); process.exit(1); });
