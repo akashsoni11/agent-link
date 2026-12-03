@@ -30,6 +30,8 @@ Fixes in the checks, none of which store a trust decision (`[hooks.state]` hashe
   hooks (memac, Superset notify) do not run for test sessions either.
 - `tui-steady.mjs` talks to the owner's app-server over `--remote`, where hooks come from the server and a TUI
   flag cannot turn them off. It answers the dialog with Esc ("skip") when it appears and records `hooksDialog`.
+  Esc sent the moment the dialog draws made Codex exit ("timed out discarding buffered terminal input") in 2 of 3
+  runs; waiting 1.5 s first passed 5 of 5.
 
 ## Cause 2: a busy agent reads its own inbox
 

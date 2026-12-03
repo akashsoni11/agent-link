@@ -111,7 +111,9 @@ let joined = [], refused = [];
 while (Date.now() < end && exited === null) {
   for (const t of proxy.tunnels) tunnels.add(t);
   joined = store.endpoints().filter(e => e.joined && e.harness === 'codex'); refused = store.candidates();
-  if (!hooksDialog && /new\s*or\s*changed/.test(strip(screen.slice(-8192)))) { hooksDialog = true; tui.stdin.write('\x1b'); }
+  // Esc right as the dialog draws races the TUI's terminal setup ("timed out discarding buffered terminal input",
+  // then exit 0); a short settle avoids that.
+  if (!hooksDialog && /new\s*or\s*changed/.test(strip(screen.slice(-8192)))) { hooksDialog = true; setTimeout(() => tui.stdin.write('\x1b'), 1500); }
   await sleep(50);
 }
 try { process.kill(-tui.pid, 'SIGHUP'); await sleep(500); process.kill(-tui.pid, 'SIGKILL'); } catch { /* already gone */ }
@@ -123,6 +125,8 @@ console.log(JSON.stringify(result));
 // The test thread (joined or refused) is archived before any assertion, so a failed check does not leave it behind.
 const threads = joins ? [...new Set([...result.joined, ...store.candidates().map(c => c.native)])].filter(Boolean) : [];
 const archived = threads.length ? await backendCalls(threads.map(threadId => ({ method: 'thread/archive', params: { threadId } }))) : [];
+// A failed run prints the end of the TUI's screen: it says what the TUI was showing (a dialog, an error).
+process.on('uncaughtException', e => { console.error(`screen tail: ${plain.replace(/\s+/g, ' ').slice(-1500)}`); console.error(e); process.exit(1); });
 assert.equal(result.exitedEarly, null, 'TUI exited before 12 s');
 assert.equal(result.tunnels, 1, 'TUI reconnected through the proxy');
 assert.equal(result.reconnecting + result.unavailable, 0, 'TUI showed reconnect/unavailable screens');
