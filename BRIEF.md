@@ -2,7 +2,7 @@
 **Build**: b-20261203-codex-0169-0173-approval-6758
 **Format**: 1
 **Started**: 2026-12-03 · **Owner's words**: "yes option 1" — option 1 as offered: "Approve these versions by hand once … run the real checks myself on 0.169.0 and 0.173.0: a real Codex window connected through agent-link to your 0.169 daemon, which has to join and stay connected; the lifecycle check; the resume/fork check. If all of them pass, I'd add 0.169 and 0.173 to the hand-approved list in `src/admitted.ts` and write the evidence up in a findings doc. After that, the watcher compares new versions against 0.173.0." Asked first: "is there no other way, other than loosening the comparison script ?"
-**Intent revision**: 2
+**Intent revision**: 3
 
 ## Goal
 The owner's Codex sessions join agent-link again: Codex 0.169.x (the managed app-server daemon) and 0.173.x (the standalone CLI) are admitted by hand on live evidence, with `scripts/compare-codex.mjs` unchanged, and the watcher's next comparison uses 0.173.0 as its baseline.
@@ -24,7 +24,7 @@ The owner's Codex sessions join agent-link again: Codex 0.169.x (the managed app
 
 ## Constraints
 - `scripts/compare-codex.mjs` and its rules stay unchanged ("other than loosening the comparison script").
-- If any live check fails, stop and report rather than admit.
+- If any live check fails, stop and report rather than admit. (Amended by D1/D2, 2026-12-03: the owner, told that the live checks fail identically on the admitted 0.167.2, chose "option A": admit 0.173.x when it matches 0.167.2 in every live step, per #8.)
 - Do not touch the owner's running agentlinkd daemon or Codex daemon; live checks use isolated proxies/app-servers (tui-steady attaches read-only to the owner's Codex app-server, as before).
 - Authorized: save the 0.169.0 and 0.173.0 surfaces into `~/.local/state/agent-link/codex-surface` ("yes option 1"; option 1 stated the watcher then compares against 0.173.0, which needs that baseline saved).
 
@@ -36,11 +36,14 @@ The owner's Codex sessions join agent-link again: Codex 0.169.x (the managed app
 - Restarting the owner's agentlinkd so the running daemon picks up the new list.
 
 ## Open assumptions
-- Admission is by minor prefix (`0.169.x`, `0.173.x`), as every earlier hand approval was.
+- Admission is by minor prefix (`0.173.x`), as every earlier hand approval was.
 - The running agentlinkd reads `BUILTIN_CODEX` from `dist/` at start, so the owner's live sessions join only after a daemon restart.
 
 ## Decisions
-- none
+<!-- append-only: one line per change to Goal, Success examples, Constraints or Exclusions:
+     "D<n> (<date>, rev <N>): <owner | builder> — <what changed and why>" -->
+- D1 (2026-12-03, rev 2): owner — "option A" (offered: "approve 0.173 now, on the evidence that it behaves exactly like 0.167.2 … Then fix the live checks in a separate build"): admit 0.173.x on same-live-behavior evidence against the admitted 0.167.2, because every failing live step fails identically on 0.167.2; 0.169.x not admitted (no longer runs); fixing the live checks is a separate build. Supersedes #1 and #3 with #8, #2 and #5 with #9; adds the 0.169.x and live-check-fix Exclusions.
+- D2 (2026-12-03, rev 3): builder — records in Constraints the amendment D1 made to "stop and report rather than admit" (missed when D1 was written; review F1).
 
 ## Working notes
 - Pre-existing, never stage: `docs/suggestions/claude-subagent-codex.md` (untracked). build-review refuses with it present: temporarily list it in `.git/info/exclude` on its own line, restore afterward.

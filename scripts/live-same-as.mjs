@@ -4,9 +4,9 @@
 // the same step for the same cause. Also runs tui-steady.mjs (no --joins) against the owner's running daemon.
 // Usage: node scripts/live-same-as.mjs <candidate> <baseline>   (needs `npm run build`; both binaries on disk)
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, symlinkSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, symlinkSync, readdirSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import assert from 'node:assert/strict';
 import { codexAdmitted } from '../dist/admitted.js';
 
@@ -20,7 +20,9 @@ function binary(v) {
   }
   throw new Error(`no Codex ${v} binary under ${packages}`);
 }
-const shims = mkdtempSync(join(tmpdir(), 'al-same-'));
+// PATH shims stay inside the project, under .build/t like the live scripts' own state.
+mkdirSync(resolve('.build/t'), { recursive: true }); const shims = mkdtempSync(resolve('.build/t', 'same-'));
+process.on('exit', () => rmSync(shims, { recursive: true, force: true }));
 function run(version, mode) {
   const shim = join(shims, version); mkdirSync(shim, { recursive: true });
   try { symlinkSync(binary(version), join(shim, 'codex')); } catch { /* already linked */ }
