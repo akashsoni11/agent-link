@@ -1,5 +1,6 @@
 // Claude peer wire format derived from pi-claude-link (MIT); see THIRD_PARTY.md.
 import { readdir, readFile, lstat } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { connect } from 'node:net';
 import { randomUUID } from 'node:crypto';
@@ -13,7 +14,21 @@ export function processStart(pid: number): string | undefined {
   try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC' } }).trim() || undefined; }
   catch { return; }
 }
+/** Stable peer identity on Linux, independent of wall-clock adjustments. */
+export function peerProcessStart(pid: number): string | undefined {
+  if (process.platform !== 'linux') return processStart(pid);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // comm (field 2) may contain spaces and parentheses; field 3 follows its last ')'.
+    const end = stat.lastIndexOf(')');
+    if (end < 0) return;
+    const ticks = stat.slice(end + 1).trim().split(/\s+/)[19];
+    return ticks && /^\d+$/.test(ticks) ? ticks : undefined;
+  } catch { return; }
+}
 function startMatches(pid: number, claimed: string, utc: string): boolean {
+  if (process.platform === 'linux' && /^\d+$/.test(claimed)) return peerProcessStart(pid) === claimed;
   if (claimed === utc) return true;
   // Claude stores UTC; pi-claude-link historically inherited the process timezone.
   // Verify that exact local representation too, never treat an arbitrary date as a live PID.
@@ -49,8 +64,10 @@ export async function scanPeers(registry: string, allowedDirs: string[], rejecte
       if (!start) { refuse('PROCESS_GONE', 'peer process is no longer live'); continue; }
       if (e.procStart && !startMatches(e.pid, e.procStart, start)) { refuse('START_TIME_MISMATCH', 'peer PID start time does not match the registry'); continue; }
       if (!(await socketAlive(sock))) { refuse('SOCKET_UNREACHABLE', 'peer socket is not accepting connections'); continue; }
+      const bindingStart = peerProcessStart(e.pid);
+      if (!bindingStart) { refuse('PROCESS_GONE', 'peer process is no longer live'); continue; }
       rows.push({ pid: e.pid, sessionId: e.sessionId, name: e.name ?? `pid-${e.pid}`, cwd: e.cwd ?? '?', sock,
-        procStart: start, harness: e.entrypoint === 'pi' ? 'pi' : 'claude', status: e.status ?? 'unknown' });
+        procStart: bindingStart, harness: e.entrypoint === 'pi' ? 'pi' : 'claude', status: e.status ?? 'unknown' });
     } catch { refuse('INVALID_OR_STALE_ENTRY', 'entry or socket is invalid, stale or concurrently replaced'); }
   }
   return rows;
@@ -83,7 +100,7 @@ export class Peers implements Adapter {
       const key = `${old.harness}:${old.sessionId}`;
       if (fresh.some(p => p.harness === old.harness && p.sessionId === old.sessionId)) { this.misses.delete(key); continue; }
       const misses = (this.misses.get(key) ?? 0) + 1; this.misses.set(key, misses);
-      if (misses < 3 && processStart(old.pid) === old.procStart) fresh.push(old);
+      if (misses < 3 && peerProcessStart(old.pid) === old.procStart) fresh.push(old);
     }
     this.rows = fresh;
     const joined = new Set<string>();
@@ -103,7 +120,7 @@ export class Peers implements Adapter {
     const p = rows.find(p => p.sessionId === e.native && `${p.pid}:${p.procStart}:${p.sock}` === e.binding);
     if (!p) {
       const known = this.rows.find(p => p.sessionId === e.native && `${p.pid}:${p.procStart}:${p.sock}` === e.binding);
-      if (known && processStart(known.pid) === known.procStart) return { state: 'busy', reason: 'native peer temporarily unreachable; retrying discovery' };
+      if (known && peerProcessStart(known.pid) === known.procStart) return { state: 'busy', reason: 'native peer temporarily unreachable; retrying discovery' };
       return { state: 'gone', reason: 'native peer binding is no longer live' };
     }
     const sender = this.store.endpoint(m.from_id);

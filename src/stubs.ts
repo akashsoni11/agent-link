@@ -4,7 +4,7 @@ import { lstat, readFile, writeFile, link, unlink, mkdir, chmod } from 'node:fs/
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { processStart, stripEnvelope } from './peers.js';
+import { processStart, peerProcessStart, stripEnvelope } from './peers.js';
 import type { Peers } from './peers.js';
 import { Router } from './router.js';
 import type { Endpoint } from './store.js';
@@ -70,7 +70,7 @@ export class Stubs {
     if (!current.joined || current.generation !== target.generation) throw new Error('destination binding ended');
     if (typeof frame.from !== 'string' || !frame.from.startsWith('uds:') || !frame.msg_id || typeof frame.message?.content !== 'string')
       throw new Error('invalid peer frame');
-    const sender = this.peers.rows.find(p => `uds:${p.sock}` === frame.from && processStart(p.pid) === p.procStart);
+    const sender = this.peers.rows.find(p => `uds:${p.sock}` === frame.from && peerProcessStart(p.pid) === p.procStart);
     if (!sender) throw new Error('unknown or dead native sender');
     const endpoint = this.router.store.endpoints().find(e => e.joined && e.native === sender.sessionId && e.harness === sender.harness);
     if (!endpoint) throw new Error('sender no longer joined');
