@@ -1,0 +1,84 @@
+Agent-link startup steps for Akash's Linux setup
+
+These instructions use the existing configuration and generated scripts on this
+machine. The scripts under .build/runtime/manual are local files ignored by Git;
+a fresh clone will need those scripts and configuration recreated first.
+Node dependencies must already be installed and the project built.
+
+Run the following steps in separate terminals, in order.
+
+1. Start the Codex 0.173 server
+
+bash /home/akash/agent-link/.build/runtime/manual/start-codex173.sh
+
+Leave this terminal running. This separate server uses the supported Codex
+0.173.0 release without changing the normal Codex 0.174.0 installation.
+
+2. Start the agent-link daemon
+
+cd /home/akash/agent-link
+export AGENT_LINK_STATE=/home/akash/agent-link/.build/runtime/manual
+node dist/daemon.js
+
+Leave this terminal running. If a daemon is already running for this state
+directory, stop that instance with Ctrl+C before starting another.
+
+3. Start Claude
+
+cd /home/akash/agent_link_test
+claude
+
+If Claude reports that you are not logged in, run /login inside Claude and
+complete sign-in. Native cross-session messaging must be enabled.
+
+4. Start the connected Codex terminal
+
+bash /home/akash/agent-link/.build/runtime/manual/join-codex173.sh
+
+Complete any trust prompts yourself and send: Reply READY
+
+5. Verify both sessions joined
+
+In another terminal:
+
+export AGENT_LINK_STATE=/home/akash/agent-link/.build/runtime/manual
+node /home/akash/agent-link/dist/cli.js list
+node /home/akash/agent-link/dist/cli.js candidates
+
+The list should contain both Claude and Codex. A Grok LEADER_UNAVAILABLE warning
+is expected if Grok discovery is enabled but Grok is not running.
+
+6. Test messaging
+
+Paste this into Codex:
+
+Use agent-link list_agents to find the connected Claude session. Send it one
+request: "Connection test: reply with exactly PONG using agent-link's reply
+convention." Finish your turn after sending; do not poll or wait.
+
+Check Claude's terminal for the request. Claude should reply through its native
+SendMessage tool to the sender named in the received message, starting the body
+with the actual request ID:
+
+[agent-link reply_to=msg_ACTUAL_REQUEST_ID]
+PONG
+
+To inspect delivery, run in the terminal where AGENT_LINK_STATE is exported:
+
+node /home/akash/agent-link/dist/cli.js trace
+
+Accepted means stored; delivered means acknowledged by the native transport.
+An answered request with a correlated PONG confirms the return path too.
+
+Keep the Codex server, agent-link daemon, Claude, and Codex terminal running
+while they communicate.
+
+Troubleshooting
+
+- Handshake not finished: check that start-codex173.sh is still running. The
+  daemon forwards to .build/runtime/manual/up173.sock; the Codex terminal
+  connects to .build/runtime/manual/codex.sock. Do not delete sockets blindly.
+- UNTESTED_VERSION for 0.174.0: use join-codex173.sh for this setup instead of
+  connecting the normal Codex 0.174.0 session.
+- Claude Not logged in: run /login inside Claude before expecting a reply.
+- Use the same absolute AGENT_LINK_STATE path for all agent-link CLI commands.
